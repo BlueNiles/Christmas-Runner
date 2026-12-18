@@ -15,6 +15,8 @@ for name,path,deps in modules:
  data.append([name,base64.b64encode((root/path).read_bytes()).decode(),deps])
 model=base64.b64encode((root/'assets/player.glb').read_bytes()).decode()
 source=(root/'index.html').read_text()
+license_text=(root/'LICENSE').read_text()+'\n\n'+(root/'vendor/three/LICENSE').read_text()
+source=source.replace('</head>', '<!--\n'+license_text.replace('--','- -')+'\n-->\n</head>', 1)
 source=re.sub(r'<script type="importmap">.*?</script>','',source,flags=re.S)
 # Replace the server-mode bootstrap with the self-contained module graph.
 source=source[:source.index('  <script type="module">')]+"""<script>
