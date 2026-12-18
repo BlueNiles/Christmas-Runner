@@ -18,7 +18,7 @@ const CONFIG = {
   acceleration: 0.22,  // speed gained per second
   gravity: 42,
   jumpVelocity: 13.5,  // peak ≈ 2.2 m: clears barriers, NOT trains (use the ramps)
-  rollDuration: 0.7,
+  rollDuration: 0.85,
   movingTrainSpeed: 9,
 };
 
@@ -66,23 +66,26 @@ function weighted(weights) {
 // Renderer, scene, camera, lights
 // =====================================================================
 const canvas = document.getElementById('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
+const maxPixelRatio = Math.min(window.devicePixelRatio || 1, window.innerWidth < 700 ? 1.1 : 1.25);
+let renderRatio = maxPixelRatio, renderAvg = 16.7, slowFrames = 0, qualityClock = 0;
+renderer.setPixelRatio(renderRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = false; // soft contact shadow replaces costly whole-scene shadow passes
 renderer.shadowMap.type = THREE.PCFShadowMap;
 
-const SKY = 0x9fd8ff;
+const SKY = 0x655078;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY);
-scene.fog = new THREE.Fog(SKY, 55, 170);
+scene.fog = new THREE.Fog(SKY, 35, 120);
 
 const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 400);
 camera.position.set(0, 4.3, 7.8);
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7a66, 1.7));
+const hemisphere = new THREE.HemisphereLight(0xffdbbf, 0x71628b, 1.8);
+scene.add(hemisphere);
 const sun = new THREE.DirectionalLight(0xfff4e0, 2.3);
-sun.castShadow = true;
+sun.castShadow = false;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 30, bottom: -30, near: 1, far: 90 });
 sun.shadow.bias = -0.0005;
@@ -125,11 +128,11 @@ function stripes(colA, colB) {
   });
 }
 const gravelTex = canvasTexture(256, 256, (g, w, h) => {
-  g.fillStyle = '#9a8f80';
+  g.fillStyle = '#e0e0e0';
   g.fillRect(0, 0, w, h);
   for (let i = 0; i < 2500; i++) {
-    const v = 110 + Math.random() * 90;
-    g.fillStyle = `rgb(${v},${v - 8},${v - 20})`;
+    const v = 179 + Math.random() * 65;
+    g.fillStyle = `rgb(${v},${v},${v})`;
     g.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 3, 2 + Math.random() * 3);
   }
 }, 8, 6);
@@ -185,6 +188,141 @@ function box(mat, sx, sy, sz, x = 0, y = 0, z = 0, shadow = true) {
   return m;
 }
 
+// Seasonal artwork is original, procedural, and uses shared low-poly geometry.
+const SEASON = { start: 220, end: 480 };
+const tint = (c) => new THREE.Color(c);
+const darkSky = tint(0x674c86), winterSky = tint(0xa9d5ef);
+const autumnGround = tint(0xb27849), winterGround = tint(0xf4faff);
+const autumnBed = tint(0x704a39), winterBed = tint(0x75899d);
+const autumnWall = tint(0x8f7182), winterWall = tint(0xb6ccdd);
+const autumnLight = tint(0xffb978), winterLight = tint(0xe9f7ff);
+const autumnHemi = tint(0xffd6b1), winterHemi = tint(0xe2f7ff);
+const autumnBuildings = [0x633b63,0x825045,0x63577f,0x8e6b50,0x745b93,0x79504c,0x5c6580].map(tint);
+const winterBuildings = [0xc95055,0x85a8b7,0xb8d1de,0xa9c9ad,0xd7bb98,0x7195a4,0xbd777a].map(tint);
+const autumnTrains = [0x9653bb,0xd56522,0x527659,0x9b5268,0x67518b].map(tint);
+const winterTrains = [0xc7484d,0x228c68,0x417fba,0xe5b342,0x965c9c].map(tint);
+const themeLabel = document.getElementById('season-hud');
+const seasonMeter = document.getElementById('season-progress');
+let seasonMix = -1, seasonName = 'Halloween';
+function setSeason(distance, force = false) {
+  const f = clamp((distance - SEASON.start) / (SEASON.end - SEASON.start), 0, 1);
+  const mix = f*f*(3-2*f);
+  if (!force && Math.abs(mix-seasonMix) < .003) return;
+  seasonMix = mix;
+  scene.background.copy(darkSky).lerp(winterSky,mix);
+  scene.fog.color.copy(scene.background);
+  MAT.gravel.color.copy(autumnGround).lerp(winterGround,mix);
+  MAT.bed.color.copy(autumnBed).lerp(winterBed,mix);
+  MAT.wall.color.copy(autumnWall).lerp(winterWall,mix);
+  sun.color.copy(autumnLight).lerp(winterLight,mix);
+  hemisphere.color.copy(autumnHemi).lerp(winterHemi,mix);
+  MAT.buildings.forEach((m,i)=>m.color.copy(autumnBuildings[i]).lerp(winterBuildings[i],mix));
+  MAT.trains.forEach((m,i)=>m.color.copy(autumnTrains[i]).lerp(winterTrains[i],mix));
+  seasonName = f <= 0 ? 'Halloween' : f >= 1 ? 'Christmas' : 'Winter magic';
+  themeLabel.textContent = seasonName;
+  themeLabel.dataset.season = seasonName;
+  seasonMeter.style.width = (f*100).toFixed(0)+'%';
+  snow.visible = mix > .08;
+  snow.material.opacity = mix*.7;
+}
+const simple = (color) => new THREE.MeshLambertMaterial({color});
+const pumpkinMat = simple(0xf48223), stemMat = simple(0x50703b), faceMat = new THREE.MeshBasicMaterial({color:0x39233b});
+const treeMat = simple(0x286f4e), treeLight = simple(0x4c9865), snowMat = simple(0xe8f5ff);
+const trunkMat = simple(0x74503e), redMat = simple(0xd74247), goldMat = simple(0xffcf59), greenMat = simple(0x238966);
+const pumpkinGeo = new THREE.SphereGeometry(1,10,7), coneGeo = new THREE.ConeGeometry(1,1,8), stemGeo = new THREE.CylinderGeometry(.09,.12,.25,5);
+const eyeGeo = new THREE.CircleGeometry(.11,3);
+const starGeo = new THREE.OctahedronGeometry(.23);
+function propMesh(geo,mat,x,y,z,sx=1,sy=1,sz=1){
+  const mesh = new THREE.Mesh(geo,mat);
+  mesh.position.set(x,y,z);mesh.scale.set(sx,sy,sz);
+  return mesh;
+}
+// Compact prop groups: tree tiers, presents, carved pumpkin faces. No real-world imagery.
+function pumpkin(x,z,size=1){
+  const g=new THREE.Group();g.position.set(x,0,z);g.scale.setScalar(size);
+  g.add(propMesh(pumpkinGeo,pumpkinMat,0,.48,0,.65,.48,.58),propMesh(stemGeo,stemMat,0,.99,0));
+  for(const side of [-1,1]){const eye=propMesh(eyeGeo,faceMat,side*.2,.58,.52);eye.rotation.z=Math.PI;g.add(eye);}
+  g.add(propMesh(UNIT_BOX,faceMat,0,.30,.54,.40,.10,.04));
+  return g;
+}
+function pine(x,z,size=1){
+  const g=new THREE.Group();g.position.set(x,0,z);g.scale.setScalar(size);
+  g.add(propMesh(UNIT_BOX,trunkMat,0,.28,0,.23,.56,.23));
+  for(let k=0;k<3;k++){
+    const radius=1.14-k*.23, y=1.15+k*.64;
+    g.add(propMesh(coneGeo,k%2?treeLight:treeMat,0,y,0,radius,1.55,radius));
+    g.add(propMesh(coneGeo,snowMat,0,y+.40,0,radius*.52,.78,radius*.52));
+  }
+  g.add(propMesh(starGeo,goldMat,0,3.05,0));
+  for(let i=0;i<3;i++){
+    let angle=i*2.4;
+    g.add(propMesh(pumpkinGeo,i===1?redMat:goldMat,Math.cos(angle)*.72,1.6+i*.28,Math.sin(angle)*.72,.12,.12,.12));
+  }
+  return g;
+}
+function gift(x,z,color=redMat){
+  const g=new THREE.Group();g.position.set(x,0,z);
+  g.add(propMesh(UNIT_BOX,color,0,.29,0,.60,.58,.60),
+        propMesh(UNIT_BOX,goldMat,0,.30,0,.12,.61,.62),
+        propMesh(UNIT_BOX,goldMat,0,.60,0,.62,.055,.12));
+  return g;
+}
+function bareTree(x,z){
+  const g=new THREE.Group();g.position.set(x,0,z);
+  g.add(propMesh(UNIT_BOX,trunkMat,0,1.45,0,.20,2.9,.20));
+  for(const side of [-1,1]){
+    const b=propMesh(UNIT_BOX,trunkMat,side*.40,1.90,0,.13,1.2,.13); b.rotation.z=-side*.75;g.add(b);
+    const c=propMesh(UNIT_BOX,trunkMat,side*.28,2.56,0,.10,.85,.10); c.rotation.z=side*.4;g.add(c);
+  }
+  return g;
+}
+function addSeasonalProps(tile){
+  const fall=new THREE.Group(), winter=new THREE.Group();
+  for(const side of [-1,1]){
+    fall.add(pumpkin(side*5.2,-12,1.1),pumpkin(side*5.2,3,.8),bareTree(side*5.7,13));
+    winter.add(pine(side*5.6,-8,1.15),pine(side*5.6,12,.95),gift(side*4.9,-4,side===1?redMat:greenMat));
+  }
+  function batch(group){
+    group.updateMatrixWorld(true);
+    const batches=new Map();
+    group.traverse(o=>{
+      if(!o.isMesh)return;
+      const key=o.geometry.uuid+o.material.uuid;
+      if(!batches.has(key))batches.set(key,{geometry:o.geometry,material:o.material,matrices:[]});
+      batches.get(key).matrices.push(o.matrixWorld.clone());
+    });
+    const out=new THREE.Group();
+    for(const batch of batches.values()){
+      const inst=new THREE.InstancedMesh(batch.geometry,batch.material,batch.matrices.length);
+      batch.matrices.forEach((m,i)=>inst.setMatrixAt(i,m));
+      inst.instanceMatrix.needsUpdate=true;inst.computeBoundingSphere();out.add(inst);
+    }
+    return out;
+  }
+  const packedFall=batch(fall), packedWinter=batch(winter);
+  tile.add(packedFall,packedWinter);
+  tile.userData.fall=packedFall;tile.userData.winter=packedWinter;
+
+}
+function seasonTile(tile){
+  // Keep the transition attached to world distance, including recycled tiles.
+  const distance=-tile.position.z;
+  let christmas=distance>=SEASON.end || (distance>SEASON.start && (Math.floor(distance/TILE_LEN)%3+3)%3 < (distance-SEASON.start)/(SEASON.end-SEASON.start)*3);
+  tile.userData.fall.visible=!christmas;
+  tile.userData.winter.visible=christmas;
+}
+// One inexpensive snow draw call, in player-local space.
+const snowCount=140, snowPositions=new Float32Array(snowCount*3);
+for(let i=0;i<snowCount;i++){snowPositions[i*3]=rand(-12,12);snowPositions[i*3+1]=rand(.5,9);snowPositions[i*3+2]=rand(-34,7);}
+const snowGeo=new THREE.BufferGeometry();snowGeo.setAttribute('position',new THREE.BufferAttribute(snowPositions,3));
+const snow=new THREE.Points(snowGeo,new THREE.PointsMaterial({color:0xffffff,size:.08,transparent:true,opacity:0,depthWrite:false}));
+snow.frustumCulled=false;snow.visible=false;scene.add(snow);
+function updateSnow(dt){
+  if(!snow.visible)return;
+  snow.position.z=G.pz;
+  for(let i=0;i<snowCount;i++){let p=i*3+1;snowPositions[p]-=dt*(.65+i%4*.18);if(snowPositions[p]<.1)snowPositions[p]=9;}
+  snowGeo.attributes.position.needsUpdate=true;
+}
 // =====================================================================
 // World tiles (ground, rails, walls, buildings) – recycled endlessly
 // =====================================================================
@@ -230,6 +368,7 @@ function makeTile() {
     }
   }
   randomizeBuildings(g);
+  addSeasonalProps(g);
   scene.add(g);
   return g;
 }
@@ -298,7 +437,19 @@ function makeHighBarrier() {
   return g;
 }
 
-const coinGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.09, 24).rotateX(Math.PI / 2);
+const coinGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.09, 16).rotateX(Math.PI / 2);
+const caneCurve = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(-.14,-.42,0),new THREE.Vector3(-.14,.15,0),
+  new THREE.Vector3(-.08,.35,0),new THREE.Vector3(.17,.37,0),new THREE.Vector3(.28,.17,0)
+]);
+const caneGeo=new THREE.TubeGeometry(caneCurve,24,.085,6,false);
+const caneColors=[];const candyRed=tint(0xe83145),candyWhite=tint(0xfff5e3);
+for(let i=0;i<caneGeo.attributes.position.count;i++){const c=Math.floor(i/7/3)%2?candyRed:candyWhite;caneColors.push(c.r,c.g,c.b);}
+caneGeo.setAttribute('color',new THREE.Float32BufferAttribute(caneColors,3));
+const caneMat=new THREE.MeshLambertMaterial({vertexColors:true});
+const halloweenCoin=new THREE.MeshLambertMaterial({color:0xffb03a,emissive:0x351904});
+const coinPool=[];
+
 
 // =====================================================================
 // Player (built-in blocky runner, optionally replaced by a GLB)
@@ -328,6 +479,9 @@ function makeRunner() {
   return { root, body, armL, armR, legL, legR };
 }
 const runner = makeRunner();
+const contactShadow = new THREE.Mesh(new THREE.CircleGeometry(1,20),new THREE.MeshBasicMaterial({color:0x171827,transparent:true,opacity:.24,depthWrite:false}));
+contactShadow.rotation.x=-Math.PI/2;contactShadow.scale.set(.54,.38,1);
+scene.add(contactShadow);
 
 // Optional GLB character
 let glb = null;
@@ -352,6 +506,61 @@ function inPlaceJump(clip) {
     }
   }
   return jump;
+}
+// A real rigged slide: lower pelvis, extend one leg forward, bend the other,
+// lean back and brace the arms. All bone lengths and character scale are retained.
+function createSlideClip(model) {
+  const bones=[];model.traverse(o=>{if(o.isBone)bones.push(o);});
+  const joint=(suffix)=>bones.find(b=>b.name.replace(/[^a-zA-Z0-9]/g,'').endsWith(suffix));
+  const hips=joint('Hips');
+  if(!hips || !joint('LeftUpLeg') || !joint('RightUpLeg'))return null;
+  const original=bones.map(b=>({b,p:b.position.clone(),q:b.quaternion.clone()}));
+  model.updateWorldMatrix(true,true);
+  const qModel=model.getWorldQuaternion(new THREE.Quaternion());
+  function aim(name,childName,x,y,z){
+    const b=joint(name), child=joint(childName); if(!b||!child)return;
+    b.updateWorldMatrix(true,true);
+    const from=child.getWorldPosition(new THREE.Vector3()).sub(b.getWorldPosition(new THREE.Vector3())).normalize();
+    const to=new THREE.Vector3(x,y,z).normalize().applyQuaternion(qModel);
+    const delta=new THREE.Quaternion().setFromUnitVectors(from,to);
+    const world=delta.multiply(b.getWorldQuaternion(new THREE.Quaternion()));
+    const parent=b.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
+    b.quaternion.copy(parent.multiply(world)); b.updateWorldMatrix(true,true);
+  }
+  // Hips have a normal bind rotation; only translation is lowered. Upper-body
+  // leans backward, with gaze kept upright and arms free of the ground.
+  hips.position.y-=.36;
+  aim('Spine','Spine1',0,.38,-.93);
+  aim('Spine1','Spine2',0,.48,-.88);
+  aim('Spine2','Neck',0,.62,-.78);
+  aim('Neck','Head',0,.82,-.57);
+  aim('Head','HeadTopEnd',0,.87,-.49);
+  aim('LeftUpLeg','LeftLeg',.10,-.12,1);
+  aim('LeftLeg','LeftFoot',.04,-.18,1);
+  aim('LeftFoot','LeftToeBase',0,.02,1);
+  aim('RightUpLeg','RightLeg',-.10,.65,.76);
+  aim('RightLeg','RightFoot',-.05,-.78,.62);
+  aim('RightFoot','RightToeBase',0,.03,1);
+  aim('LeftArm','LeftForeArm',.22,-.55,.83);
+  aim('LeftForeArm','LeftHand',.03,.35,.94);
+  aim('RightArm','RightForeArm',-.32,-.45,.84);
+  aim('RightForeArm','RightHand',-.05,.30,.95);
+  model.updateWorldMatrix(true,true);
+  let bounds=new THREE.Box3().setFromObject(model,true);
+  const scaleY=hips.parent.getWorldScale(new THREE.Vector3()).y || 1;
+  hips.position.y+=(.035-bounds.min.y)/scaleY;
+  model.updateWorldMatrix(true,true);
+  bounds=new THREE.Box3().setFromObject(model,true);
+  const tracks=[];
+  for(const b of bones){
+    const p=b.position.toArray(),q=b.quaternion.toArray();
+    tracks.push(new THREE.VectorKeyframeTrack(b.name+'.position',[0,CONFIG.rollDuration],[...p,...p]));
+    tracks.push(new THREE.QuaternionKeyframeTrack(b.name+'.quaternion',[0,CONFIG.rollDuration],[...q,...q]));
+  }
+  const height=bounds.max.y-bounds.min.y;
+  for(const {b,p,q} of original){b.position.copy(p);b.quaternion.copy(q);}
+  model.updateWorldMatrix(true,true);
+  return {clip:new THREE.AnimationClip('RunnerSlide',CONFIG.rollDuration,tracks),height};
 }
 if (CONFIG.playerModel) {
   new GLTFLoader().load(
@@ -396,10 +605,15 @@ if (CONFIG.playerModel) {
         actions.jump.clampWhenFinished = true;
         actions.jump.setEffectiveTimeScale(actions.jump.getClip().duration / (2 * CONFIG.jumpVelocity / CONFIG.gravity));
       }
-      if (rollClip) actions.roll = mixer.clipAction(rollClip);
+      const slide = rollClip ? {clip:rollClip,height:ROLL_H} : createSlideClip(model);
+      if (slide) {
+        actions.roll = mixer.clipAction(slide.clip);
+        actions.roll.setLoop(THREE.LoopOnce,1);
+        actions.roll.clampWhenFinished=true;
+      }
       const initial = actions.idle || actions.run;
       initial?.play();
-      glb = { pivot, mixer, actions, current: initial || null };
+      glb = { pivot, mixer, actions, current: initial || null, slideHeight: slide?.height };
       finishModelLoad('ready');
       console.info('[runner] Loaded model with clips:', clips.map((cl) => cl.name));
       } catch (error) {
@@ -417,8 +631,9 @@ function playGlbAction(name) {
   if (!glb) return;
   const next = glb.actions[name] || glb.actions.run;
   if (!next || next === glb.current) return;
-  next.reset().fadeIn(0.12).play();
-  if (glb.current) glb.current.fadeOut(0.12);
+  const fade=name==='roll'?.055:.10;
+  next.reset().fadeIn(fade).play();
+  if (glb.current) glb.current.fadeOut(fade);
   glb.current = next;
 }
 
@@ -506,7 +721,7 @@ ui.best.textContent = `BEST ${G.best}`;
 function resetGame() {
   for (const o of obstacles) scene.remove(o.mesh);
   obstacles.length = 0;
-  for (const c of coins) scene.remove(c.mesh);
+  for (const c of coins) { scene.remove(c.mesh); coinPool.push(c.mesh); }
   coins.length = 0;
   Object.assign(G, {
     px: 0, py: 0, pz: 0, vy: 0, lane: 1, prevLane: 1,
@@ -517,7 +732,9 @@ function resetGame() {
   tiles.forEach((t, i) => {
     t.position.z = TILE_LEN - i * TILE_LEN;
     randomizeBuildings(t);
+    seasonTile(t);
   });
+  setSeason(0,true);
   runner.root.rotation.set(0, 0, 0);
   runner.root.position.set(0, 0, 0);
   runner.body.scale.set(1, 1, 1);
@@ -585,7 +802,11 @@ function stumble() {
 // Spawning
 // =====================================================================
 function addCoin(x, y, z) {
-  const mesh = new THREE.Mesh(coinGeo, MAT.coin);
+  const christmas=-z>=SEASON.end || (-z>=SEASON.start && Math.floor(-z/16)%2===0);
+  const mesh=coinPool.pop() || new THREE.Mesh(coinGeo,halloweenCoin);
+  mesh.geometry=christmas?caneGeo:coinGeo;
+  mesh.material=christmas?caneMat:halloweenCoin;
+  mesh.visible=true;mesh.rotation.set(0,0,0);
   mesh.position.set(x, y, z);
   scene.add(mesh);
   coins.push({ mesh, taken: false, lane: Math.round(x / LANE_W) + 1 });
@@ -870,6 +1091,7 @@ function recycle() {
     if (t.position.z - TILE_LEN / 2 > camZ) {
       t.position.z -= NUM_TILES * TILE_LEN;
       randomizeBuildings(t);
+      seasonTile(t);
     }
   }
   for (let i = obstacles.length - 1; i >= 0; i--) {
@@ -881,6 +1103,7 @@ function recycle() {
   for (let i = coins.length - 1; i >= 0; i--) {
     if (coins[i].mesh.position.z > G.pz + DESPAWN_BEHIND) {
       scene.remove(coins[i].mesh);
+      coinPool.push(coins[i].mesh);
       coins.splice(i, 1);
     }
   }
@@ -889,6 +1112,8 @@ function recycle() {
 function animateRunner(dt, t) {
   const r = runner;
   r.root.position.set(G.px, G.py, G.pz);
+  contactShadow.position.set(G.px,groundAt(G.px,G.pz,G.py)+.025,G.pz);
+  contactShadow.material.opacity=G.grounded?.24:.12;
   const rolling = G.rollTimer > 0;
   const k = damp(18, dt);
 
@@ -932,8 +1157,7 @@ function animateRunner(dt, t) {
     const want = G.state === 'menu' ? 'idle' : rolling ? 'roll' : !G.grounded ? 'jump' : 'run';
     playGlbAction(want);
     if (glb.actions.run) glb.actions.run.timeScale = G.state === 'menu' ? 0.4 : G.speed / CONFIG.startSpeed;
-    const sy = rolling && !glb.actions.roll ? 0.55 : 1;
-    glb.pivot.scale.y += (sy - glb.pivot.scale.y) * k;
+    glb.pivot.scale.set(1,1,1);
     glb.mixer.update(dt);
   }
 }
@@ -971,10 +1195,21 @@ function updateHud() {
 const timer = new THREE.Timer();
 function frame(timestamp) {
   timer.update(timestamp);
-  const dt = Math.min(timer.getDelta(), 0.05);
+  const raw = timer.getDelta();
+  const dt = Math.min(raw, 0.1);
+  if(raw>0 && raw<.25)renderAvg=renderAvg*.94+raw*1000*.06;
+  qualityClock+=dt;
+  if (qualityClock>=1.1) {
+    qualityClock=0;
+    if(renderAvg>24 && renderRatio>.65){
+      renderRatio=Math.max(.65,renderRatio-.15);renderer.setPixelRatio(renderRatio);
+    } else if(renderAvg<17.5 && renderRatio<maxPixelRatio && ++slowFrames>=6){
+      slowFrames=0;renderRatio=Math.min(maxPixelRatio,renderRatio+.05);renderer.setPixelRatio(renderRatio);
+    } else if(renderAvg>=17.5)slowFrames=0;
+  }
   const t = timer.getElapsed();
 
-  if (G.state === 'playing') updatePlaying(dt);
+  if (G.state === 'playing') { const steps=Math.max(1,Math.ceil(dt/(1/60))); for(let i=0;i<steps && G.state==='playing';i++)updatePlaying(dt/steps); }
   else if (G.state === 'crashed') {
     G.crashTimer -= dt;
     if (G.crashTimer <= 0) gameOver();
@@ -983,6 +1218,8 @@ function frame(timestamp) {
   for (const c of coins) if (!c.taken) c.mesh.rotation.y += dt * 3;
   animateRunner(dt, t);
   updateCamera(dt, t);
+  setSeason(-G.pz);
+  updateSnow(dt);
   updateHud();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -994,5 +1231,9 @@ requestAnimationFrame(frame);
 
 // Small debug handle (handy for testing in the console)
 window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFIG,
-  get model() { return {status: modelStatus, clip: glb?.current?.getClip().name, actions: Object.keys(glb?.actions || {}), scale: glb?.pivot.scale.y, time: glb?.current?.time}; }
+  get model() { return {status: modelStatus, clip: glb?.current?.getClip().name, actions: Object.keys(glb?.actions || {}), scale: glb?.pivot.scale.y, time: glb?.current?.time, slideHeight:glb?.slideHeight}; },
+  get season(){return {name:seasonName,mix:seasonMix}}, get performance(){return {ratio:renderRatio,frameMs:renderAvg,drawCalls:renderer.info.render.calls}},
+  // Deterministic integration test hooks; no external service or network access.
+  testSeason(distance){setSeason(distance,true);}, testHighGate(){spawnObstacle('high',G.lane,G.pz-5);}
+
 };

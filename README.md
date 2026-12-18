@@ -72,3 +72,11 @@ The runner is L's approved, checksum-verified refined GLB from the owner's Fáci
 Existing gameplay is unchanged. The runner uses idle, running and a trimmed in-place jump clip. The inherited visual squash for sliding is temporary pending a dedicated slide animation. No holiday features have been added.
 
 Upstream: https://github.com/AmineDehane/subway-surfers (commit 50c8933bc448f49ccd4d1bc5cebf7ea1e635f9c0). The original MIT license and vendored Three.js license are retained.
+
+## Holiday Rush version 2
+
+- Halloween (0–220m), blended winter transition (220–480m), Christmas (480m+).
+- Original procedural pumpkins, spooky trees, snowy evergreens, gifts and striped candy canes.
+- L uses a generated, full-scale skeletal slide pose, with smooth animation blending. The normal game collision rules are retained.
+- Adaptive render resolution, shared instanced holiday props, one snow draw call, pooled collectibles, and a cheap contact shadow reduce rendering overhead. Performance varies by device.
+- Generate the private standalone HTML with `python tools/build_private_preview.py Holiday-Rush-Play.html`.

@@ -5,7 +5,8 @@ with sync_playwright() as p:
  for mobile in [False, True]:
   context=browser.new_context(viewport={'width':390 if mobile else 1000,'height':844 if mobile else 720},has_touch=mobile,is_mobile=mobile,device_scale_factor=1)
   page=context.new_page()
-  errors=[]; page.on('pageerror',lambda e:errors.append(str(e)))
+  errors=[]; page.on('pageerror',lambda e:(errors.append(str(e)),print('PAGE ERROR',e,flush=True)))
+  page.on('console',lambda m:print('CONSOLE',m.text,flush=True) if m.type=='error' else None)
   page.goto(os.environ.get('GAME_URL','http://127.0.0.1:8000/'))
   page.wait_for_function("window.__game?.model.status === 'ready'",timeout=45000)
   page.wait_for_function("window.__game.model.clip === 'Idle'")
@@ -30,8 +31,19 @@ with sync_playwright() as p:
   print('jump',page.evaluate('__game.model'),flush=True)
   if mobile: swipe(0,100)
   else: page.keyboard.press('ArrowDown')
-  page.wait_for_function('__game.G.rollTimer>0 && __game.model.scale<0.95')
+  page.wait_for_function("__game.G.rollTimer>0 && __game.model.clip==='RunnerSlide' && __game.model.scale===1")
   print('slide',page.evaluate('__game.model'),flush=True)
+  assert page.evaluate('__game.model.slideHeight < 1.30')
+  page.wait_for_function('__game.G.grounded && __game.G.rollTimer===0')
+  start=page.evaluate('(__game.testHighGate(), __game.G.pz)')
+  if mobile: swipe(0,100)
+  else: page.keyboard.press('ArrowDown')
+  page.wait_for_function('__game.G.pz < '+str(start-5.6))
+  assert page.evaluate("__game.G.state==='playing'"), 'slide must clear overhead gate'
+  phases=page.evaluate("[0,350,480].map(d=>(__game.testSeason(d),__game.season))")
+  assert [s['name'] for s in phases]==['Halloween','Winter magic','Christmas'], phases
+  assert phases[0]['mix']==0 and 0<phases[1]['mix']<1 and phases[2]['mix']==1
+  print('season transition',phases,'render',page.evaluate('__game.performance'),flush=True)
   assert not errors,errors
   context.close()
  browser.close()
