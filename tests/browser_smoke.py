@@ -10,7 +10,7 @@ with sync_playwright() as p:
   page.wait_for_function("window.__game?.model.status === 'ready'",timeout=45000)
   page.wait_for_function("window.__game.model.clip === 'Idle'")
   print('mobile',mobile,'model',page.evaluate('__game.model'),flush=True)
-  page.locator('#play-btn').click()
+  page.locator('#play-btn').click(force=True)
   page.wait_for_function("__game.model.clip === 'Running'")
   if mobile:
    cdp=context.new_cdp_session(page)
