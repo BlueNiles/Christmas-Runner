@@ -1,0 +1,21 @@
+name: Private runner smoke tests
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  desktop-and-touch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright==1.57.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Test desktop keyboard and emulated mobile touch
+        run: |
+          python -m http.server 8000 --bind 127.0.0.1 >/tmp/runner-server.log 2>&1 &
+          python tests/browser_smoke.py

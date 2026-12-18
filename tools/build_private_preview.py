@@ -1,0 +1,46 @@
+"""Build a self-contained, PRIVATE local HTML preview; no network or server required."""
+import base64,json,re,sys
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+modules=[
+ ('core','vendor/three/three.core.js',{}),
+ ('three','vendor/three/three.module.js',{'./three.core.js':'core'}),
+ ('geometry','vendor/three/addons/utils/BufferGeometryUtils.js',{'three':'three'}),
+ ('skeleton','vendor/three/addons/utils/SkeletonUtils.js',{'three':'three'}),
+ ('loader','vendor/three/addons/loaders/GLTFLoader.js',{'three':'three','../utils/BufferGeometryUtils.js':'geometry','../utils/SkeletonUtils.js':'skeleton'}),
+ ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader'}),
+]
+data=[]
+for name,path,deps in modules:
+ data.append([name,base64.b64encode((root/path).read_bytes()).decode(),deps])
+model=base64.b64encode((root/'assets/player.glb').read_bytes()).decode()
+source=(root/'index.html').read_text()
+source=re.sub(r'<script type="importmap">.*?</script>','',source,flags=re.S)
+# Replace the server-mode bootstrap with the self-contained module graph.
+source=source[:source.index('  <script type="module">')]+"""<script>
+(async () => {
+ const label = document.getElementById('loading');
+ const report = err => {label.textContent='Game could not start: '+(err?.message || err);console.error(err);};
+ window.addEventListener('error',e=>report(e.error||e.message));
+ window.addEventListener('unhandledrejection',e=>report(e.reason));
+ try {
+  const from64 = value => Uint8Array.from(atob(value), c=>c.charCodeAt(0));
+  const model64 = """+json.dumps(model)+""";
+  globalThis.__runnerPrivateModelURL = URL.createObjectURL(new Blob([from64(model64)], {type:'model/gltf-binary'}));
+  const modules = """+json.dumps(data,separators=(',',':'))+""";
+  const urls = {};
+  for(const [name,b64,deps] of modules) {
+   let code=new TextDecoder().decode(from64(b64));
+   for(const [specifier,dep] of Object.entries(deps)) {
+    code=code.replaceAll("'"+specifier+"'",JSON.stringify(urls[dep])).replaceAll('"'+specifier+'"',JSON.stringify(urls[dep]));
+   }
+   urls[name]=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
+  }
+  await import(urls.main);
+ } catch(err) {report(err);}
+})();
+</script>
+</body></html>"""
+out=Path(sys.argv[1]) if len(sys.argv)>1 else root/'Christmas-Runner-Play.html'
+out.write_text(source)
+print(out, out.stat().st_size)
