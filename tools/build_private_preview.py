@@ -12,12 +12,14 @@ modules=[
  ('props','src/props.js',{'three':'three','three/addons/utils/BufferGeometryUtils.js':'geometry'}),
  ('world','src/world.js',{'three':'three','./props.js':'props'}),
  ('cruz','src/cruz.js',{'three':'three','./character.js':'character'}),
- ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./world.js':'world','./props.js':'props','./cruz.js':'cruz'}),
+ ('landmark','src/landmark.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader'}),
+ ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./landmark.js':'landmark','./world.js':'world','./props.js':'props','./cruz.js':'cruz'}),
 ]
 data=[]
 for name,path,deps in modules:
  data.append([name,base64.b64encode((root/path).read_bytes()).decode(),deps])
 models={'L':base64.b64encode((root/'assets/player.glb').read_bytes()).decode()}
+if (root/'assets/house.glb').exists(): models['House']=base64.b64encode((root/'assets/house.glb').read_bytes()).decode()
 if (root/'assets/cruz.glb').exists(): models['Cruz']=base64.b64encode((root/'assets/cruz.glb').read_bytes()).decode()
 source=(root/'index.html').read_text()
 license_text=(root/'LICENSE').read_text()+'\n\n'+(root/'vendor/three/LICENSE').read_text()

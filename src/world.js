@@ -434,6 +434,7 @@ export class World {
       for (let k = 0; k < 2; k++) {
         const xmas = r() < f;
         const zc = zCenter - L / 2 + 10 + k * 20 + (r() - 0.5) * 3;
+        if (this.skipHouse?.(zc, side)) continue; // a landmark house stands here
         const W = 6.5 + r() * 2.5, D = 7, H = 3.6 + (r() < 0.5 ? 1.6 : 0) + r() * 0.5;
         const front = side * (ex + 6.0); // front face x
         const cx = front + side * D / 2;

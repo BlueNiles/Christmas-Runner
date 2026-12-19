@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createSlideClip, createLandClip, skinnedBounds } from './character.js';
+import { Landmark } from './landmark.js';
 import { World, SEASON, seasonAt, seasonName } from './world.js';
 import * as P from './props.js';
 import { addWatch, addShirtFlutter, updateShirtFlutter, cruzRegions } from './cruz.js';
@@ -155,6 +156,9 @@ function box(mat, sx, sy, sz, x = 0, y = 0, z = 0) {
 const world = new World(scene, { tileLen: TILE_LEN, numTiles: NUM_TILES, laneW: LANE_W, gravelTex });
 const tileZ = [];
 for (let i = 0; i < NUM_TILES; i++) tileZ.push(0);
+// The family's own house (private asset) stands on the street as a landmark.
+const landmark = new Landmark(scene, { url: globalThis.__runnerPrivateModels?.House || 'assets/house.glb', frontX: world.edgeX + 6, pathMat: world.pathMat });
+world.skipHouse = (z, side) => landmark.blocks(z, side);
 const themeLabel = document.getElementById('season-hud');
 const seasonMeter = document.getElementById('season-progress');
 let seasonMix = -1, currentSeason = '';
@@ -561,6 +565,7 @@ function resetGame() {
     world.layoutTile(i, tileZ[i]);
   }
   setSeason(0,true);
+  landmark.reset(0);
   runner.root.rotation.set(0, 0, 0);
   runner.root.position.set(0, 0, 0);
   runner.body.scale.set(1, 1, 1);
@@ -1109,6 +1114,7 @@ function frame(timestamp) {
   updateCamera(dt, t);
   setSeason(-G.pz);
   world.update(t, dt, camera, G.pz, seasonMix, pixelScale);
+  landmark.update(Math.min(dt, 0.05), G.pz, seasonMix);
   updateHud();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -1144,8 +1150,11 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
     coins.length = 0;
     G.pz = -d; G.nextRowZ = G.pz - 40; G.laneEnd = [Infinity, Infinity, Infinity];
     for (let i = 0; i < NUM_TILES; i++) { tileZ[i] = Math.round(G.pz / TILE_LEN) * TILE_LEN + TILE_LEN - i * TILE_LEN; world.layoutTile(i, tileZ[i]); }
+    landmark.reset(G.pz);
     if (clear) G.nextRowZ = G.pz - 400; else spawnAhead();
   },
+  get house() { const ex = landmark.doorExit(); return { ready: landmark.ready, slot: landmark.slot, distance: landmark.slotDistance(), door: landmark.door.angle, open: landmark.doorOpen, exit: ex && { position: ex.position.toArray(), forward: ex.forward.toArray() } }; },
+  houseDoor(open) { open ? landmark.openDoor() : landmark.closeDoor(); },
   testSeason(distance){setSeason(distance,true);}, testHighGate(){spawnObstacle('high',G.lane,G.pz-5);}
 
 };

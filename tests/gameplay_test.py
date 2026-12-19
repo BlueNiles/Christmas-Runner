@@ -91,6 +91,21 @@ with sync_playwright() as p:
     seasons = pg.evaluate("[0, 300, 650].map(d => (__game.testSeason(d), __game.season))")
     check('Halloween → Winter magic → Christmas', [s['name'] for s in seasons] == ['Halloween', 'Winter magic', 'Christmas'] and 0 < seasons[1]['mix'] < 1, seasons)
 
+    # 7b. landmark house: door closed on arrival, bursts open as the runner approaches,
+    # house moves on to its next appearance once passed
+    pg.evaluate("__game.invincible = true; __game.start(); __game.teleport(95, true)")
+    h0 = pg.evaluate('__game.house')
+    check('family house loaded and door starts closed', h0['ready'] and h0['distance'] == 150 and h0['door'] < 0.01, h0)
+    pg.wait_for_function("-__game.G.pz > 135", timeout=60000); time.sleep(0.4)
+    h1 = pg.evaluate('__game.house')
+    check('house door swings open as the runner approaches', h1['open'] and 1.4 < h1['door'] < 1.9, h1)
+    ex = h1['exit']['position']
+    check('door exit spot sits beside the track, facing it', ex[0] > 12 and abs(ex[1]) < 0.3 and abs(-ex[2] - 150) < 4 and h1['exit']['forward'][0] < 0, h1['exit'])
+    pg.wait_for_function("-__game.G.pz > 195", timeout=60000)
+    h2 = pg.evaluate('__game.house')
+    check('house moves on to its next appearance with the door shut', h2['slot'] == 1 and h2['distance'] == 1050 and h2['door'] < 0.05, h2)
+    pg.evaluate('__game.invincible = false')
+
     # 8. long run across every season with a simple autopilot; watch for leaks
     pg.evaluate("__game.invincible = true; __game.start()")
     pg.evaluate("""() => { window.__bot = setInterval(() => { const k = ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'][Math.random()*4|0];

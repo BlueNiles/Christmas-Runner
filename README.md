@@ -113,3 +113,13 @@ Upstream: https://github.com/AmineDehane/subway-surfers (commit 50c8933bc448f49c
 - `src/cruz.js`: his watch (modelled by Meshy on his left wrist) is repainted in red-and-blue Spidey colours, with no logo or character art; his open plaid shirt flutters in the wind on the GPU, more the faster he runs and more in the air. Jeans, tee and skin are excluded.
 - Both runners: slide transitions use extra grounded in-between poses, a light foot lock stops animation blends from sinking feet or hands into the ground, and the jump's hip cap now uses each character's own standing height.
 - Tests run for either runner: `GAME_CHARACTER=Cruz python tests/gameplay_test.py`.
+
+## Version 5 – the family house
+
+- `assets/house.glb` (private family asset, made in Meshy with the Private licence) is the real
+  family house, built from a photo, simplified to ~22k triangles / 0.8 MB.
+- It stands on the right of the street at 150 m, then every 900 m (`src/landmark.js`, `LANDMARK`).
+  Procedural houses are skipped where it stands.
+- The front door is a separate hinged piece (`DoorHinge` node). It bursts open when the runner
+  is 38 m away. `landmark.doorExit()` gives the spot and direction for a future chasing character.
+- Rebuild from a new Meshy download: `node tools/build_house.mjs in.glb door_leaf.jpg assets/house.glb`.
