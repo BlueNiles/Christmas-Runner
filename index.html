@@ -53,6 +53,7 @@
     .subtitle { font-size: 15px; opacity: .9; max-width: 420px; line-height: 1.5; }
     .keys { display: grid; grid-template-columns: auto auto; gap: 6px 16px; font-size: 14px; text-align: left; opacity: .95; }
     .keys b { color: #ffd23f; }
+    @media (pointer: coarse) { .keys { grid-template-columns: auto; text-align: center; } .keys .kb { display: none; } }
     .btn {
       margin-top: 8px; background: #36d26b; color: #fff; border: none; border-radius: 16px;
       font-size: 22px; font-weight: 900; padding: 14px 40px; cursor: pointer;
@@ -94,11 +95,11 @@
     <div class="title">HOLIDAY<br />RUSH</div>
     <p class="subtitle">Run through Halloween night until Christmas magic takes over. Dodge trains, jump barriers, slide under signs and collect candy.</p>
     <div class="keys">
-      <b>← → / A D</b><span>Swipe left / right to change lanes</span>
-      <b>↑ / W / Space</b><span>Swipe up to jump</span>
-      <b>↓ / S</b><span>Swipe down to slide (or fast-drop)</span>
+      <b class="kb">← → / A D</b><span>Swipe left / right to change lanes</span>
+      <b class="kb">↑ / W / Space</b><span>Swipe up to jump</span>
+      <b class="kb">↓ / S</b><span>Swipe down to slide</span>
     </div>
-    <p class="subtitle">Reach 220 m to begin the winter transformation. Christmas arrives at 480 m.</p>
+    <p class="subtitle">Snow starts at 200 m. Christmas arrives at 560 m.</p>
     <button class="btn" id="play-btn">Tap to play</button>
   </div>
 

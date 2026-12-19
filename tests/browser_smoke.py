@@ -13,6 +13,7 @@ with sync_playwright() as p:
   print('mobile',mobile,'model',page.evaluate('__game.model'),flush=True)
   page.locator('#play-btn').click(force=True)
   page.wait_for_function("__game.model.clip === 'Running'")
+  page.evaluate("__game.teleport(30, true)")  # start on an empty track so random obstacles can't interfere
   if mobile:
    cdp=context.new_cdp_session(page)
    def swipe(dx,dy):
@@ -33,17 +34,18 @@ with sync_playwright() as p:
   else: page.keyboard.press('ArrowDown')
   page.wait_for_function("__game.G.rollTimer>0 && __game.model.clip==='RunnerSlide' && __game.model.scale===1")
   print('slide',page.evaluate('__game.model'),flush=True)
-  page.wait_for_timeout(250)
-  h=page.evaluate('__game.measureHeight()')
+  h=page.evaluate("""async () => { let best = {height: 9, bottom: 0};
+    while (__game.G.rollTimer > 0) { const m = __game.measureHeight(); if (m.height < best.height) best = m; await new Promise(r => requestAnimationFrame(r)); }
+    return best; }""")
   print('measured slide height',h,flush=True)
   assert 0.8 < h['height'] < 1.25 and abs(h['bottom']) < 0.08, h
   page.wait_for_function('__game.G.grounded && __game.G.rollTimer===0')
-  start=page.evaluate('(__game.testHighGate(), __game.G.pz)')
+  start=page.evaluate("(__game.testSpawn('high', __game.G.lane, 9), __game.G.pz)")
   if mobile: swipe(0,100)
   else: page.keyboard.press('ArrowDown')
-  page.wait_for_function('__game.G.pz < '+str(start-5.6))
+  page.wait_for_function('__game.G.pz < '+str(start-9.6)+" || __game.G.state !== 'playing'")
   assert page.evaluate("__game.G.state==='playing'"), 'slide must clear overhead gate'
-  phases=page.evaluate("[0,350,480].map(d=>(__game.testSeason(d),__game.season))")
+  phases=page.evaluate("[0,350,600].map(d=>(__game.testSeason(d),__game.season))")
   assert [s['name'] for s in phases]==['Halloween','Winter magic','Christmas'], phases
   assert phases[0]['mix']==0 and 0<phases[1]['mix']<1 and phases[2]['mix']==1
   print('season transition',phases,'render',page.evaluate('__game.performance'),flush=True)

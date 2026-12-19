@@ -69,7 +69,7 @@ assets/           put player.glb here
 
 The runner is L's approved, checksum-verified refined GLB from the owner's Fácil project. The separate basketball prop and all photos, voice files, and Fácil application code are excluded. The GLB is a private family asset and is not granted under the upstream software license. Keep this repository and any served preview private; do not deploy to a public static host.
 
-Existing gameplay is unchanged. The runner uses idle, running and a trimmed in-place jump clip. The inherited visual squash for sliding is temporary pending a dedicated slide animation. No holiday features have been added.
+Existing gameplay is unchanged. The runner uses L's idle, running and a trimmed in-place jump clip, plus procedural slide and landing poses built from his own skeleton (see version 3 below).
 
 Upstream: https://github.com/AmineDehane/subway-surfers (commit 50c8933bc448f49ccd4d1bc5cebf7ea1e635f9c0). The original MIT license and vendored Three.js license are retained.
 
@@ -80,3 +80,27 @@ Upstream: https://github.com/AmineDehane/subway-surfers (commit 50c8933bc448f49c
 - L uses a generated, full-scale skeletal slide pose, with smooth animation blending. The normal game collision rules are retained.
 - Adaptive render resolution, shared instanced holiday props, one snow draw call, pooled collectibles, and a cheap contact shadow reduce rendering overhead. Performance varies by device.
 - Generate the private standalone HTML with `python tools/build_private_preview.py Holiday-Rush-Play.html`.
+
+## Holiday Rush version 3
+
+**L's movement (src/character.js)**
+- New slide built from L's own skeleton: crouch → lead leg out, back leg tucked, hand trailing → skid → rise. Nothing is scaled; mesh, textures and proportions are untouched. Measured height during the slide is 1.13 m (overhead signs start at 1.35 m) and his feet stay on the ground through every transition, including a fast-drop from a jump.
+- Short landing crouch after jumps, lean and slight turn into lane changes, per-transition cross-fades.
+- Slide collision height is 1.1 m to match the pose.
+
+**Performance**
+- `assets/player.glb` is the same model with 1024 px textures (was 2048), quantized vertex data, the unused lip-sync blendshapes (all at zero weight) and nine unused gesture clips removed: 11.5 MB → 4.5 MB, GPU texture memory ~67 MB → ~17 MB. Close-up renders are visually identical (mean pixel difference 0.45/255).
+- The world is drawn with shared instanced batches packed so only visible items are drawn; obstacles are pooled and reused; candy is two instanced batches; weather and glows animate on the GPU. Draw calls went from ~290 to ~35–75 per frame.
+- Adaptive resolution (up to 1.6× on phones) lowers resolution only if that actually speeds frames up, so frame-capped devices (e.g. iPhone Low Power Mode) are not blurred for nothing.
+
+**Halloween → Christmas (src/world.js, src/props.js)**
+- Halloween (0–200 m): haunted houses with crooked turrets, glowing windows, jack-o'-lanterns, gravestones, bare trees, iron fences, lamps, moon, purple fog, falling leaves and bats.
+- Transition (200–560 m): leaves and bats thin out, snow starts falling and settles on roofs and fences, pumpkins become rarer, houses, decorations, obstacles, trains and candy switch over one by one.
+- Christmas (560 m+): snowy streets and rooftops, string lights, decorated trees with stars, wreaths, snowmen, presents, giant candy canes, garlands.
+- Themed obstacles keep the original hit boxes: jump the striped pumpkin barricade / gift stack, slide under the bat sign / garland arch.
+- All new art is original and procedural (no third-party assets).
+
+**Tests**
+- `tests/browser_smoke.py`: desktop keyboard and emulated iPhone touch swipes, slide height, overhead gate, season states.
+- `tests/gameplay_test.py`: every collision rule, slide grounding, ramps, side bumps, input response, candy pickup, and a long autopilot run through all seasons with GPU/heap leak checks. `LONG_RUN_SECONDS` sets its length.
+- Offline tooling used: gltf-transform (MIT) to optimise the GLB; it is not shipped with the game.

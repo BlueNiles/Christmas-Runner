@@ -1,0 +1,118 @@
+"""Gameplay regression tests: collisions, ramps, side bumps, input response,
+season transition and a long run with leak checks. Uses only local files."""
+import os, sys, time, json
+from playwright.sync_api import sync_playwright
+URL = os.environ.get('GAME_URL', 'http://127.0.0.1:8000/')
+LONG = float(os.environ.get('LONG_RUN_SECONDS', '75'))
+fails = []
+def check(name, ok, info=''):
+    print(('PASS ' if ok else 'FAIL ') + name, info, flush=True)
+    if not ok: fails.append(name)
+
+with sync_playwright() as p:
+    b = p.chromium.launch(args=['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info'])
+    ctx = b.new_context(viewport={'width': 800, 'height': 600})
+    pg = ctx.new_page()
+    errors = []
+    pg.on('pageerror', lambda e: errors.append(str(e)))
+    pg.goto(URL)
+    pg.wait_for_function("window.__game && window.__game.model.status === 'ready'", timeout=60000)
+
+    def fresh():
+        pg.evaluate("__game.invincible = false; __game.start()")
+        pg.wait_for_function("__game.G.state === 'playing'")
+        pg.evaluate("__game.teleport(30, true)")  # empty track ahead
+    def wait_pass(dz=6.5):
+        start = pg.evaluate('__game.G.pz')
+        pg.wait_for_function(f"__game.G.pz < {start - dz} || __game.G.state !== 'playing'", timeout=20000)
+        return pg.evaluate('__game.G.state')
+
+    # 1. low barrier: running into it crashes, jumping clears it
+    fresh(); pg.evaluate("__game.testSpawn('low', __game.G.lane, 6)")
+    check('low barrier blocks when not jumping', wait_pass() == 'crashed')
+    fresh(); pg.evaluate("__game.testSpawn('low', __game.G.lane, 9)")
+    pg.wait_for_function("__game.obstacles.at(-1).zMax > __game.G.pz - 4.2")
+    pg.keyboard.press('ArrowUp')
+    check('jump clears low barrier', wait_pass(10) == 'playing')
+
+    # 2. overhead gate: standing crashes, sliding clears
+    fresh(); pg.evaluate("__game.testSpawn('high', __game.G.lane, 6)")
+    check('overhead gate blocks when standing', wait_pass() == 'crashed')
+    fresh(); pg.evaluate("__game.testSpawn('high', __game.G.lane, 8)")
+    pg.keyboard.press('ArrowDown')
+    st = wait_pass(9)
+    check('slide clears overhead gate', st == 'playing')
+
+    # 2b. L's feet stay on the ground through the whole slide (in, hold, out), also after a fast-drop
+    for label, pre in [('standing', ''), ('fast-drop', "window.dispatchEvent(new KeyboardEvent('keydown',{code:'ArrowUp'}));")]:
+        fresh()
+        res = pg.evaluate("""async (pre) => { eval(pre); if (pre) await new Promise(r => setTimeout(r, 250));
+            window.dispatchEvent(new KeyboardEvent('keydown',{code:'ArrowDown'}));
+            let lo = 9, hold = 0, n = 0; const t0 = performance.now();
+            while (performance.now() - t0 < 1500) { await new Promise(r => requestAnimationFrame(r));
+              const m = __game.measureHeight(); n++; if (__game.G.py < 0.01) lo = Math.min(lo, m.bottom);
+              if (__game.model.clip === 'RunnerSlide' && __game.model.time > 0.3 && __game.model.time < 0.5) hold = Math.max(hold, m.height); }
+            return {lowestFoot: lo, holdHeight: hold, frames: n}; }""", pre)
+        check(f'slide ({label}) keeps feet on the ground and stays under signs', res['lowestFoot'] > -0.05 and 0.8 < res['holdHeight'] < 1.25, res)
+
+    # 3. train: head-on crash; side bump stumbles and bounces back
+    fresh(); pg.evaluate("__game.testSpawn('train', __game.G.lane, 6)")
+    check('static train blocks head-on', wait_pass() == 'crashed')
+    fresh(); pg.evaluate("__game.testSpawn('train', 0, -12)")  # beside the player, lane 0
+    pg.keyboard.press('ArrowLeft'); time.sleep(0.6)
+    g = pg.evaluate('({lane:__game.G.lane, st:__game.G.stumbleTimer, state:__game.G.state})')
+    check('side bump into train stumbles and returns to lane', g['lane'] == 1 and g['st'] > 0 and g['state'] == 'playing', g)
+
+    # 4. ramp lets the runner climb onto the train roof
+    fresh(); pg.evaluate("__game.testSpawn('ramp', __game.G.lane, 4)")
+    pg.wait_for_function("__game.G.py > 2.8 || __game.G.state !== 'playing'", timeout=20000)
+    check('ramp carries runner onto train roof', pg.evaluate("__game.G.state === 'playing' && __game.G.py > 2.8"))
+
+    # 5. input response: lane change registers immediately and motion starts next frame
+    fresh()
+    res = pg.evaluate("""() => new Promise(r => { const x0 = __game.G.px; const t0 = performance.now();
+        window.dispatchEvent(new KeyboardEvent('keydown', {code:'ArrowRight'}));
+        const laneNow = __game.G.lane; let frames = 0;
+        const tick = () => { frames++; if (Math.abs(__game.G.px - x0) > 0.01 || frames > 10) r({laneNow, frames, ms: performance.now() - t0}); else requestAnimationFrame(tick); };
+        requestAnimationFrame(tick); })""")
+    check('keyboard lane change is applied synchronously and moves within 1 frame', res['laneNow'] == 2 and res['frames'] <= 1, res)
+
+    # 6. collectibles are picked up
+    fresh(); c0 = pg.evaluate('__game.G.coins'); pg.evaluate("__game.invincible = true; __game.teleport(31)")
+    pg.wait_for_function(f"__game.G.coins > {c0} || __game.G.pz < -260", timeout=60000)
+    check('candy collected while running', pg.evaluate(f'__game.G.coins > {c0}'))
+    pg.evaluate('__game.invincible = false')
+
+    # 7. season states
+    seasons = pg.evaluate("[0, 300, 650].map(d => (__game.testSeason(d), __game.season))")
+    check('Halloween → Winter magic → Christmas', [s['name'] for s in seasons] == ['Halloween', 'Winter magic', 'Christmas'] and 0 < seasons[1]['mix'] < 1, seasons)
+
+    # 8. long run across every season with a simple autopilot; watch for leaks
+    pg.evaluate("__game.invincible = true; __game.start()")
+    pg.evaluate("""() => { window.__bot = setInterval(() => { const k = ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'][Math.random()*4|0];
+        window.dispatchEvent(new KeyboardEvent('keydown', {code:k})); }, 450); }""")
+    samples = []
+    t_end = time.time() + LONG
+    jumps = [150, 380, 700, 1100]
+    while time.time() < t_end:
+        time.sleep(LONG / 10)
+        if jumps and pg.evaluate('-__game.G.pz') < jumps[0]: pg.evaluate(f'__game.teleport({jumps.pop(0)})')
+        elif jumps: jumps.pop(0)
+        perf = pg.evaluate('__game.performance')
+        heap = pg.evaluate('performance.memory ? Math.round(performance.memory.usedJSHeapSize/1e5)/10 : null')
+        samples.append({'d': round(-pg.evaluate('__game.G.pz')), 'season': pg.evaluate('__game.season.name'), 'heapMB': heap, 'obs': pg.evaluate('__game.obstacles.length'), **perf})
+    pg.evaluate('clearInterval(window.__bot)')
+    for s_ in samples: print(json.dumps(s_))
+    late = samples[len(samples)//2:]
+    check('reached Christmas during long run', any(s_['season'] == 'Christmas' for s_ in samples))
+    check('GPU geometries stable (no leak)', max(s_['geometries'] for s_ in late) - min(s_['geometries'] for s_ in late) <= 4)
+    check('textures stable (no leak)', len({s_['textures'] for s_ in late}) == 1)
+    check('obstacle count bounded', max(s_['obs'] for s_ in samples) < 40)
+    check('candy slots never exhausted', min(min(s_['freeCandy'], s_['freeCanes']) for s_ in samples) > 20)
+    check('draw calls under 110', max(s_['drawCalls'] for s_ in samples) < 110, max(s_['drawCalls'] for s_ in samples))
+    heaps = [s_['heapMB'] for s_ in late if s_['heapMB']]
+    if heaps: check('JS heap stable (<15 MB growth in second half)', max(heaps) - heaps[0] < 15, heaps)
+    check('no page errors', not errors, errors)
+    b.close()
+print('FAILED:' if fails else 'ALL PASSED', fails)
+sys.exit(1 if fails else 0)

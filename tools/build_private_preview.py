@@ -9,7 +9,9 @@ modules=[
  ('skeleton','vendor/three/addons/utils/SkeletonUtils.js',{'three':'three'}),
  ('loader','vendor/three/addons/loaders/GLTFLoader.js',{'three':'three','../utils/BufferGeometryUtils.js':'geometry','../utils/SkeletonUtils.js':'skeleton'}),
  ('character','src/character.js',{'three':'three'}),
- ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character'}),
+ ('props','src/props.js',{'three':'three','three/addons/utils/BufferGeometryUtils.js':'geometry'}),
+ ('world','src/world.js',{'three':'three','./props.js':'props'}),
+ ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./world.js':'world','./props.js':'props'}),
 ]
 data=[]
 for name,path,deps in modules:

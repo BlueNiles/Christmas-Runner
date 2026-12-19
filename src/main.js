@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createSlideClip, createLandClip, skinnedBounds } from './character.js';
+import { World, SEASON, seasonAt, seasonName } from './world.js';
+import * as P from './props.js';
 
 // =====================================================================
 // CONFIG – tweak the feel of the game here
@@ -64,42 +66,39 @@ function weighted(weights) {
 }
 
 // =====================================================================
-// Renderer, scene, camera, lights
+// Renderer, scene, camera
 // =====================================================================
 const canvas = document.getElementById('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
-const maxPixelRatio = Math.min(window.devicePixelRatio || 1, window.innerWidth < 700 ? 1.1 : 1.25);
-let renderRatio = maxPixelRatio, renderAvg = 16.7, slowFrames = 0, qualityClock = 0;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+// Adaptive resolution: start sharp, step down only if frames are consistently slow.
+const isPhone = Math.min(window.innerWidth, window.innerHeight) < 700;
+const maxPixelRatio = Math.min(window.devicePixelRatio || 1, isPhone ? 1.6 : 1.5);
+const minPixelRatio = Math.min(maxPixelRatio, 0.75);
+let renderRatio = maxPixelRatio, renderAvg = 16.7, qualityClock = 0, fastStreak = 0;
+const quality = { trial: null, holdUntil: 0 };
 renderer.setPixelRatio(renderRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = false; // soft contact shadow replaces costly whole-scene shadow passes
-renderer.shadowMap.type = THREE.PCFShadowMap;
+const drawSize = new THREE.Vector2();
+let pixelScale = 400;
+function updatePixelScale() { renderer.getDrawingBufferSize(drawSize); pixelScale = drawSize.y / 2; }
+updatePixelScale();
 
-const SKY = 0x655078;
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(SKY);
-scene.fog = new THREE.Fog(SKY, 35, 120);
+scene.background = new THREE.Color(0x4a3560);
+scene.fog = new THREE.Fog(0x4a3560, 18, 105);
 
 const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 400);
 camera.position.set(0, 4.3, 7.8);
-
-const hemisphere = new THREE.HemisphereLight(0xffdbbf, 0x71628b, 1.8);
-scene.add(hemisphere);
-const sun = new THREE.DirectionalLight(0xfff4e0, 2.3);
-sun.castShadow = false;
-sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 30, bottom: -30, near: 1, far: 90 });
-sun.shadow.bias = -0.0005;
-scene.add(sun, sun.target);
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  updatePixelScale();
 });
 
 // =====================================================================
-// Procedural textures & materials
+// Textures & materials
 // =====================================================================
 function canvasTexture(w, h, draw, rx = 1, ry = 1) {
   const c = document.createElement('canvas');
@@ -113,21 +112,6 @@ function canvasTexture(w, h, draw, rx = 1, ry = 1) {
   t.anisotropy = 4;
   return t;
 }
-function stripes(colA, colB) {
-  return canvasTexture(256, 64, (g, w, h) => {
-    g.fillStyle = colA;
-    g.fillRect(0, 0, w, h);
-    g.fillStyle = colB;
-    for (let x = -h; x < w + h; x += 64) {
-      g.beginPath();
-      g.moveTo(x, h);
-      g.lineTo(x + h, 0);
-      g.lineTo(x + h + 32, 0);
-      g.lineTo(x + 32, h);
-      g.fill();
-    }
-  });
-}
 const gravelTex = canvasTexture(256, 256, (g, w, h) => {
   g.fillStyle = '#e0e0e0';
   g.fillRect(0, 0, w, h);
@@ -137,258 +121,53 @@ const gravelTex = canvasTexture(256, 256, (g, w, h) => {
     g.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 3, 2 + Math.random() * 3);
   }
 }, 8, 6);
-const windowsTex = canvasTexture(128, 256, (g, w, h) => {
-  g.fillStyle = '#ffffff';
-  g.fillRect(0, 0, w, h);
-  for (let y = 12; y < h - 10; y += 28) {
-    for (let x = 10; x < w - 10; x += 30) {
-      g.fillStyle = Math.random() < 0.3 ? '#fff1b8' : '#5d7088';
-      g.fillRect(x, y, 18, 16);
-    }
-  }
-});
 
-const std = (o) => new THREE.MeshStandardMaterial(o);
+const lambert = (color) => new THREE.MeshLambertMaterial({ color });
 const MAT = {
-  gravel: std({ map: gravelTex, roughness: 1 }),
-  bed: std({ color: 0x6b5847, roughness: 1 }),
-  rail: std({ color: 0xc9ced6, metalness: 0.8, roughness: 0.3 }),
-  sleeper: std({ color: 0x5a4030, roughness: 0.9 }),
-  wall: std({ color: 0xb9b3a8, roughness: 0.95 }),
-  wallTop: std({ color: 0x8f8a80, roughness: 0.95 }),
-  buildings: [0xf2c6a0, 0xd98e73, 0xa7c4d9, 0xe8dcc0, 0xc7a6d9, 0x9fd1b5, 0xf0a1a1].map(
-    (c) => std({ color: c, map: windowsTex, roughness: 0.9 })
-  ),
-  trains: [0x2f7de1, 0xe24b3b, 0x2bb673, 0xf2a72e, 0x8e5bd6].map((c) =>
-    std({ color: c, roughness: 0.45, metalness: 0.25 })
-  ),
-  trainDark: std({ color: 0x1d2533, roughness: 0.7 }),
-  trainWindow: std({ color: 0x9fd0ff, emissive: 0x1a3550, roughness: 0.15, metalness: 0.3 }),
-  headlight: new THREE.MeshBasicMaterial({ color: 0xfff3a0 }),
-  headlightHot: new THREE.MeshBasicMaterial({ color: 0xff5533 }),
-  ramp: std({ color: 0x8c929c, roughness: 0.8, metalness: 0.2 }),
-  post: std({ color: 0x555c66, roughness: 0.6, metalness: 0.4 }),
-  stripeRW: std({ map: stripes('#ffffff', '#e8262b'), roughness: 0.6 }),
-  stripeYB: std({ map: stripes('#ffd21a', '#1b1b1b'), roughness: 0.6 }),
-  coin: std({ color: 0xffc61a, emissive: 0xb07000, emissiveIntensity: 0.6, metalness: 0.35, roughness: 0.3 }),
-  // built-in runner
-  hoodie: std({ color: 0xff7a1a, roughness: 0.8 }),
-  pants: std({ color: 0x2b4c8c, roughness: 0.85 }),
-  skin: std({ color: 0xf1c27d, roughness: 0.7 }),
-  cap: std({ color: 0xe8253b, roughness: 0.6 }),
-  shoe: std({ color: 0xffffff, roughness: 0.6 }),
+  // train body palettes (white body geometry is tinted by these)
+  trainsHalloween: [0x5b2a86, 0xd8641c, 0x2f4a3a, 0xbfb59a, 0x7a1f2b].map(lambert),
+  trainsChristmas: [0xc8323c, 0x1f7a4d, 0xd9a93a, 0xdfe9f2, 0x2b5fa8].map(lambert),
+  // built-in fallback runner
+  hoodie: lambert(0xff7a1a),
+  pants: lambert(0x2b4c8c),
+  skin: lambert(0xf1c27d),
+  cap: lambert(0xe8253b),
+  shoe: lambert(0xffffff),
 };
 
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
-function box(mat, sx, sy, sz, x = 0, y = 0, z = 0, shadow = true) {
+function box(mat, sx, sy, sz, x = 0, y = 0, z = 0) {
   const m = new THREE.Mesh(UNIT_BOX, mat);
   m.scale.set(sx, sy, sz);
   m.position.set(x, y, z);
-  m.castShadow = shadow;
-  m.receiveShadow = true;
   return m;
 }
 
-// Seasonal artwork is original, procedural, and uses shared low-poly geometry.
-const SEASON = { start: 220, end: 480 };
-const tint = (c) => new THREE.Color(c);
-const darkSky = tint(0x674c86), winterSky = tint(0xa9d5ef);
-const autumnGround = tint(0xb27849), winterGround = tint(0xf4faff);
-const autumnBed = tint(0x704a39), winterBed = tint(0x75899d);
-const autumnWall = tint(0x8f7182), winterWall = tint(0xb6ccdd);
-const autumnLight = tint(0xffb978), winterLight = tint(0xe9f7ff);
-const autumnHemi = tint(0xffd6b1), winterHemi = tint(0xe2f7ff);
-const autumnBuildings = [0x633b63,0x825045,0x63577f,0x8e6b50,0x745b93,0x79504c,0x5c6580].map(tint);
-const winterBuildings = [0xc95055,0x85a8b7,0xb8d1de,0xa9c9ad,0xd7bb98,0x7195a4,0xbd777a].map(tint);
-const autumnTrains = [0x9653bb,0xd56522,0x527659,0x9b5268,0x67518b].map(tint);
-const winterTrains = [0xc7484d,0x228c68,0x417fba,0xe5b342,0x965c9c].map(tint);
+// =====================================================================
+// World: neighbourhood tiles, Halloween → Christmas, weather
+// =====================================================================
+const world = new World(scene, { tileLen: TILE_LEN, numTiles: NUM_TILES, laneW: LANE_W, gravelTex });
+const tileZ = [];
+for (let i = 0; i < NUM_TILES; i++) tileZ.push(0);
 const themeLabel = document.getElementById('season-hud');
 const seasonMeter = document.getElementById('season-progress');
-let seasonMix = -1, seasonName = 'Halloween';
+let seasonMix = -1, currentSeason = '';
 function setSeason(distance, force = false) {
-  const f = clamp((distance - SEASON.start) / (SEASON.end - SEASON.start), 0, 1);
-  const mix = f*f*(3-2*f);
-  if (!force && Math.abs(mix-seasonMix) < .003) return;
+  const mix = seasonAt(distance);
+  world.setSeason(mix, force);
   seasonMix = mix;
-  scene.background.copy(darkSky).lerp(winterSky,mix);
-  scene.fog.color.copy(scene.background);
-  MAT.gravel.color.copy(autumnGround).lerp(winterGround,mix);
-  MAT.bed.color.copy(autumnBed).lerp(winterBed,mix);
-  MAT.wall.color.copy(autumnWall).lerp(winterWall,mix);
-  sun.color.copy(autumnLight).lerp(winterLight,mix);
-  hemisphere.color.copy(autumnHemi).lerp(winterHemi,mix);
-  MAT.buildings.forEach((m,i)=>m.color.copy(autumnBuildings[i]).lerp(winterBuildings[i],mix));
-  MAT.trains.forEach((m,i)=>m.color.copy(autumnTrains[i]).lerp(winterTrains[i],mix));
-  seasonName = f <= 0 ? 'Halloween' : f >= 1 ? 'Christmas' : 'Winter magic';
-  themeLabel.textContent = seasonName;
-  themeLabel.dataset.season = seasonName;
-  seasonMeter.style.width = (f*100).toFixed(0)+'%';
-  snow.visible = mix > .08;
-  snow.material.opacity = mix*.7;
-}
-const simple = (color) => new THREE.MeshLambertMaterial({color});
-const pumpkinMat = simple(0xf48223), stemMat = simple(0x50703b), faceMat = new THREE.MeshBasicMaterial({color:0x39233b});
-const treeMat = simple(0x286f4e), treeLight = simple(0x4c9865), snowMat = simple(0xe8f5ff);
-const trunkMat = simple(0x74503e), redMat = simple(0xd74247), goldMat = simple(0xffcf59), greenMat = simple(0x238966);
-const pumpkinGeo = new THREE.SphereGeometry(1,10,7), coneGeo = new THREE.ConeGeometry(1,1,8), stemGeo = new THREE.CylinderGeometry(.09,.12,.25,5);
-const eyeGeo = new THREE.CircleGeometry(.11,3);
-const starGeo = new THREE.OctahedronGeometry(.23);
-function propMesh(geo,mat,x,y,z,sx=1,sy=1,sz=1){
-  const mesh = new THREE.Mesh(geo,mat);
-  mesh.position.set(x,y,z);mesh.scale.set(sx,sy,sz);
-  return mesh;
-}
-// Compact prop groups: tree tiers, presents, carved pumpkin faces. No real-world imagery.
-function pumpkin(x,z,size=1){
-  const g=new THREE.Group();g.position.set(x,0,z);g.scale.setScalar(size);
-  g.add(propMesh(pumpkinGeo,pumpkinMat,0,.48,0,.65,.48,.58),propMesh(stemGeo,stemMat,0,.99,0));
-  for(const side of [-1,1]){const eye=propMesh(eyeGeo,faceMat,side*.2,.58,.52);eye.rotation.z=Math.PI;g.add(eye);}
-  g.add(propMesh(UNIT_BOX,faceMat,0,.30,.54,.40,.10,.04));
-  return g;
-}
-function pine(x,z,size=1){
-  const g=new THREE.Group();g.position.set(x,0,z);g.scale.setScalar(size);
-  g.add(propMesh(UNIT_BOX,trunkMat,0,.28,0,.23,.56,.23));
-  for(let k=0;k<3;k++){
-    const radius=1.14-k*.23, y=1.15+k*.64;
-    g.add(propMesh(coneGeo,k%2?treeLight:treeMat,0,y,0,radius,1.55,radius));
-    g.add(propMesh(coneGeo,snowMat,0,y+.40,0,radius*.52,.78,radius*.52));
+  const name = seasonName(distance);
+  if (name !== currentSeason || force) {
+    currentSeason = name;
+    themeLabel.textContent = name;
+    themeLabel.dataset.season = name;
   }
-  g.add(propMesh(starGeo,goldMat,0,3.05,0));
-  for(let i=0;i<3;i++){
-    let angle=i*2.4;
-    g.add(propMesh(pumpkinGeo,i===1?redMat:goldMat,Math.cos(angle)*.72,1.6+i*.28,Math.sin(angle)*.72,.12,.12,.12));
-  }
-  return g;
+  const pct = Math.round(clamp((distance - SEASON.start) / (SEASON.end - SEASON.start), 0, 1) * 100);
+  if (pct !== setSeason.pct) { setSeason.pct = pct; seasonMeter.style.width = pct + '%'; }
 }
-function gift(x,z,color=redMat){
-  const g=new THREE.Group();g.position.set(x,0,z);
-  g.add(propMesh(UNIT_BOX,color,0,.29,0,.60,.58,.60),
-        propMesh(UNIT_BOX,goldMat,0,.30,0,.12,.61,.62),
-        propMesh(UNIT_BOX,goldMat,0,.60,0,.62,.055,.12));
-  return g;
-}
-function bareTree(x,z){
-  const g=new THREE.Group();g.position.set(x,0,z);
-  g.add(propMesh(UNIT_BOX,trunkMat,0,1.45,0,.20,2.9,.20));
-  for(const side of [-1,1]){
-    const b=propMesh(UNIT_BOX,trunkMat,side*.40,1.90,0,.13,1.2,.13); b.rotation.z=-side*.75;g.add(b);
-    const c=propMesh(UNIT_BOX,trunkMat,side*.28,2.56,0,.10,.85,.10); c.rotation.z=side*.4;g.add(c);
-  }
-  return g;
-}
-function addSeasonalProps(tile){
-  const fall=new THREE.Group(), winter=new THREE.Group();
-  for(const side of [-1,1]){
-    fall.add(pumpkin(side*5.2,-12,1.1),pumpkin(side*5.2,3,.8),bareTree(side*5.7,13));
-    winter.add(pine(side*5.6,-8,1.15),pine(side*5.6,12,.95),gift(side*4.9,-4,side===1?redMat:greenMat));
-  }
-  function batch(group){
-    group.updateMatrixWorld(true);
-    const batches=new Map();
-    group.traverse(o=>{
-      if(!o.isMesh)return;
-      const key=o.geometry.uuid+o.material.uuid;
-      if(!batches.has(key))batches.set(key,{geometry:o.geometry,material:o.material,matrices:[]});
-      batches.get(key).matrices.push(o.matrixWorld.clone());
-    });
-    const out=new THREE.Group();
-    for(const batch of batches.values()){
-      const inst=new THREE.InstancedMesh(batch.geometry,batch.material,batch.matrices.length);
-      batch.matrices.forEach((m,i)=>inst.setMatrixAt(i,m));
-      inst.instanceMatrix.needsUpdate=true;inst.computeBoundingSphere();out.add(inst);
-    }
-    return out;
-  }
-  const packedFall=batch(fall), packedWinter=batch(winter);
-  tile.add(packedFall,packedWinter);
-  tile.userData.fall=packedFall;tile.userData.winter=packedWinter;
-
-}
-function seasonTile(tile){
-  // Keep the transition attached to world distance, including recycled tiles.
-  const distance=-tile.position.z;
-  let christmas=distance>=SEASON.end || (distance>SEASON.start && (Math.floor(distance/TILE_LEN)%3+3)%3 < (distance-SEASON.start)/(SEASON.end-SEASON.start)*3);
-  tile.userData.fall.visible=!christmas;
-  tile.userData.winter.visible=christmas;
-}
-// One inexpensive snow draw call, in player-local space.
-const snowCount=140, snowPositions=new Float32Array(snowCount*3);
-for(let i=0;i<snowCount;i++){snowPositions[i*3]=rand(-12,12);snowPositions[i*3+1]=rand(.5,9);snowPositions[i*3+2]=rand(-34,7);}
-const snowGeo=new THREE.BufferGeometry();snowGeo.setAttribute('position',new THREE.BufferAttribute(snowPositions,3));
-const snow=new THREE.Points(snowGeo,new THREE.PointsMaterial({color:0xffffff,size:.08,transparent:true,opacity:0,depthWrite:false}));
-snow.frustumCulled=false;snow.visible=false;scene.add(snow);
-function updateSnow(dt){
-  if(!snow.visible)return;
-  snow.position.z=G.pz;
-  for(let i=0;i<snowCount;i++){let p=i*3+1;snowPositions[p]-=dt*(.65+i%4*.18);if(snowPositions[p]<.1)snowPositions[p]=9;}
-  snowGeo.attributes.position.needsUpdate=true;
-}
-// =====================================================================
-// World tiles (ground, rails, walls, buildings) – recycled endlessly
-// =====================================================================
-const SLEEPERS_PER_LANE = 20;
-const sleeperGeo = new THREE.BoxGeometry(1.9, 0.1, 0.35);
-const groundGeo = new THREE.PlaneGeometry(70, TILE_LEN).rotateX(-Math.PI / 2);
-const tiles = [];
-
-function makeTile() {
-  const g = new THREE.Group();
-  const ground = new THREE.Mesh(groundGeo, MAT.gravel);
-  ground.receiveShadow = true;
-  g.add(ground);
-  g.add(box(MAT.bed, LANE_W * 3 + 0.6, 0.04, TILE_LEN, 0, 0.02, 0, false));
-
-  const sleepers = new THREE.InstancedMesh(sleeperGeo, MAT.sleeper, 3 * SLEEPERS_PER_LANE);
-  const m = new THREE.Matrix4();
-  let i = 0;
-  for (let l = 0; l < 3; l++) {
-    g.add(box(MAT.rail, 0.1, 0.14, TILE_LEN, laneX(l) - 0.72, 0.1, 0, false));
-    g.add(box(MAT.rail, 0.1, 0.14, TILE_LEN, laneX(l) + 0.72, 0.1, 0, false));
-    for (let k = 0; k < SLEEPERS_PER_LANE; k++) {
-      m.makeTranslation(laneX(l), 0.05, -TILE_LEN / 2 + (k + 0.5) * (TILE_LEN / SLEEPERS_PER_LANE));
-      sleepers.setMatrixAt(i++, m);
-    }
-  }
-  sleepers.receiveShadow = true;
-  g.add(sleepers);
-
-  const wallX = LANE_W * 1.5 + 0.9;
-  for (const s of [-1, 1]) {
-    g.add(box(MAT.wall, 0.5, 1.4, TILE_LEN, s * wallX, 0.7, 0));
-    g.add(box(MAT.wallTop, 0.7, 0.15, TILE_LEN, s * wallX, 1.45, 0));
-  }
-
-  g.userData.buildings = [];
-  for (const s of [-1, 1]) {
-    for (let k = 0; k < 4; k++) {
-      const b = box(MAT.buildings[0], 1, 1, 1, 0, 0, 0, false);
-      b.userData = { side: s, slot: k };
-      g.add(b);
-      g.userData.buildings.push(b);
-    }
-  }
-  randomizeBuildings(g);
-  addSeasonalProps(g);
-  scene.add(g);
-  return g;
-}
-
-function randomizeBuildings(tile) {
-  for (const b of tile.userData.buildings) {
-    const w = rand(6, 11);
-    const h = rand(7, 24);
-    const d = rand(7, 9.5);
-    b.material = pick(MAT.buildings);
-    b.scale.set(w, h, d);
-    b.position.set(b.userData.side * (6.2 + w / 2 + rand(0, 2.5)), h / 2, -TILE_LEN / 2 + b.userData.slot * 10 + 5);
-  }
-}
-
-for (let i = 0; i < NUM_TILES; i++) tiles.push(makeTile());
 
 // =====================================================================
-// Obstacles: trains, ramps, barriers
+// Obstacles: trains, ramps, barriers (pooled, one or two draw calls each)
 // =====================================================================
 const rampShape = new THREE.Shape();
 rampShape.moveTo(0, 0);
@@ -399,58 +178,73 @@ const rampGeo = new THREE.ExtrudeGeometry(rampShape, { depth: TRAIN_W - 0.1, bev
 rampGeo.rotateY(-Math.PI / 2); // shape x -> +z (toward the player), extrude depth -> -x
 rampGeo.translate((TRAIN_W - 0.1) / 2, 0, 0);
 
-// Train group origin = centre of the FRONT face at ground level; the body extends toward -z.
-function makeTrain(L, withRamp, moving) {
-  const g = new THREE.Group();
-  const body = pick(MAT.trains);
-  const bodyH = TRAIN_H - 0.35;
-  g.add(box(body, TRAIN_W, bodyH, L, 0, 0.35 + bodyH / 2, -L / 2));
-  g.add(box(MAT.trainDark, TRAIN_W - 0.3, 0.35, L - 0.6, 0, 0.175, -L / 2));
-  for (const s of [-1, 1]) {
-    g.add(box(MAT.trainWindow, 0.04, 0.7, L - 1.6, s * (TRAIN_W / 2 + 0.01), 2.05, -L / 2, false));
-    g.add(box(MAT.trainDark, 0.04, 0.12, L - 0.4, s * (TRAIN_W / 2 + 0.01), 1.1, -L / 2, false));
-  }
-  g.add(box(MAT.trainWindow, TRAIN_W - 0.5, 0.8, 0.04, 0, 2.1, 0.01, false));
-  g.add(box(MAT.trainDark, TRAIN_W - 0.4, 0.05, L - 0.4, 0, TRAIN_H + 0.02, -L / 2, false));
-  const lightMat = moving ? MAT.headlightHot : MAT.headlight;
-  for (const s of [-1, 1]) g.add(box(lightMat, 0.32, 0.22, 0.05, s * 0.65, 0.9, 0.02, false));
-  if (withRamp) {
-    const ramp = new THREE.Mesh(rampGeo, MAT.ramp);
-    ramp.castShadow = true;
-    ramp.receiveShadow = true;
-    g.add(ramp);
-  }
+const themeAt = (z) => (Math.random() < seasonAt(-z) ? 'christmas' : 'halloween');
+const geoCache = new Map();
+function cached(key, make) {
+  let g = geoCache.get(key);
+  if (!g) geoCache.set(key, (g = make()));
+  return g;
+}
+const pools = new Map();
+function acquire(kind, make) {
+  let list = pools.get(kind);
+  if (!list) pools.set(kind, (list = []));
+  const obj = list.pop() || make();
+  obj.visible = true;
+  if (!obj.parent) scene.add(obj);
+  return obj;
+}
+function release(kind, obj) {
+  obj.visible = false;
+  pools.get(kind).push(obj);
+}
+
+function makeTrain(L, withRamp, moving, theme) {
+  const g = acquire('train', () => {
+    const grp = new THREE.Group();
+    grp.add(new THREE.Mesh(undefined, MAT.trainsHalloween[0]), new THREE.Mesh(undefined, P.glowVC), new THREE.Mesh(rampGeo, world.rampMat));
+    return grp;
+  });
+  const [body, detail, ramp] = g.children;
+  body.geometry = cached('tb' + L, () => P.trainBodyGeo(L));
+  body.material = pick(theme === 'christmas' ? MAT.trainsChristmas : MAT.trainsHalloween);
+  detail.geometry = cached(`td${L}${theme}${moving}`, () => P.trainDetailGeo(L, theme, moving));
+  ramp.visible = withRamp;
+  return g;
+}
+function makeBarrier(type, theme) {
+  const kind = type + theme;
+  const g = acquire(kind, () => {
+    const grp = new THREE.Group();
+    const christmas = theme === 'christmas';
+    const body = type === 'low'
+      ? cached(kind, christmas ? P.lowChristmasGeo : P.lowHalloweenGeo)
+      : cached(kind, christmas ? P.highChristmasGeo : P.highHalloweenGeo);
+    grp.add(new THREE.Mesh(body, P.litVC));
+    const glowMake = type === 'low' ? (christmas ? null : P.lowHalloweenGlowGeo) : christmas ? P.highChristmasGlowGeo : P.highHalloweenGlowGeo;
+    if (glowMake) grp.add(new THREE.Mesh(cached(kind + 'g', glowMake), P.glowVC));
+    return grp;
+  });
+  g.userData.kind = kind;
   return g;
 }
 
-function makeLowBarrier() {
-  const g = new THREE.Group();
-  for (const s of [-1, 1]) g.add(box(MAT.post, 0.12, 1.0, 0.12, s * 0.95, 0.5, 0));
-  g.add(box(MAT.stripeRW, 2.0, 0.42, 0.12, 0, 0.78, 0));
-  g.add(box(MAT.post, 2.0, 0.1, 0.1, 0, 0.25, 0));
-  return g;
+// Collectibles: two instanced batches (Halloween sweets / candy canes).
+const COIN_CAP = 220;
+const coinBatches = {
+  candy: new THREE.InstancedMesh(P.candyGeo(), P.litVC, COIN_CAP),
+  cane: new THREE.InstancedMesh(P.caneGeo(1.15), P.litVC, COIN_CAP),
+};
+// Visible candy is kept packed at the front of each batch (mesh.count), so the
+// GPU only draws real sweets.
+const coinSlots = { candy: [], cane: [] };
+for (const mesh of Object.values(coinBatches)) {
+  mesh.frustumCulled = false;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.count = 0;
+  scene.add(mesh);
 }
-
-function makeHighBarrier() {
-  const g = new THREE.Group();
-  for (const s of [-1, 1]) g.add(box(MAT.post, 0.14, 2.9, 0.14, s * 1.05, 1.45, 0));
-  g.add(box(MAT.stripeYB, 2.0, 1.35, 0.1, 0, 2.05, 0));
-  return g;
-}
-
-const coinGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.09, 16).rotateX(Math.PI / 2);
-const caneCurve = new THREE.CatmullRomCurve3([
-  new THREE.Vector3(-.14,-.42,0),new THREE.Vector3(-.14,.15,0),
-  new THREE.Vector3(-.08,.35,0),new THREE.Vector3(.17,.37,0),new THREE.Vector3(.28,.17,0)
-]);
-const caneGeo=new THREE.TubeGeometry(caneCurve,24,.085,6,false);
-const caneColors=[];const candyRed=tint(0xe83145),candyWhite=tint(0xfff5e3);
-for(let i=0;i<caneGeo.attributes.position.count;i++){const c=Math.floor(i/7/3)%2?candyRed:candyWhite;caneColors.push(c.r,c.g,c.b);}
-caneGeo.setAttribute('color',new THREE.Float32BufferAttribute(caneColors,3));
-const caneMat=new THREE.MeshLambertMaterial({vertexColors:true});
-const halloweenCoin=new THREE.MeshLambertMaterial({color:0xffb03a,emissive:0x351904});
-const coinPool=[];
-
+const _cm = new THREE.Matrix4(), _cq = new THREE.Quaternion(), _ce = new THREE.Euler(), _cp = new THREE.Vector3(), _cs = new THREE.Vector3(1, 1, 1);
 
 // =====================================================================
 // Player (built-in blocky runner, optionally replaced by a GLB)
@@ -517,8 +311,6 @@ if (CONFIG.playerModel) {
       model.traverse((o) => {
         if (o.isMesh) {
           o.frustumCulled = false;
-          o.castShadow = true;
-          o.receiveShadow = true;
         }
       });
       const inner = new THREE.Group();
@@ -591,6 +383,8 @@ function playGlbAction(name) {
   if (glbWant === 'roll' && name === 'run') fade = 0.16; // rise out of the slide
   glbWant = name;
   next.reset().setEffectiveWeight(1).fadeIn(fade).play();
+  // A slide that starts late (fast-drop from a jump) plays faster so it ends with the slide.
+  if (name === 'roll') next.setEffectiveTimeScale(CONFIG.rollDuration / Math.max(0.35, G.rollTimer));
   if (glb.current) glb.current.fadeOut(fade);
   glb.current = next;
 }
@@ -674,14 +468,15 @@ const G = {
   laneEnd: [Infinity, Infinity, Infinity],
   overAt: 0,
 };
+let testInvincible = false; // automated tests only
 const obstacles = [];
 const coins = [];
 ui.best.textContent = `BEST ${G.best}`;
 
 function resetGame() {
-  for (const o of obstacles) scene.remove(o.mesh);
+  for (const o of obstacles) release(o.poolKind, o.mesh);
   obstacles.length = 0;
-  for (const c of coins) { scene.remove(c.mesh); coinPool.push(c.mesh); }
+  for (const c of coins) freeCoin(c);
   coins.length = 0;
   Object.assign(G, {
     px: 0, py: 0, pz: 0, vy: 0, lane: 1, prevLane: 1,
@@ -689,11 +484,10 @@ function resetGame() {
     crashTimer: 0, shake: 0, phase: 0, coins: 0, score: 0, nextRowZ: -45,
     laneEnd: [Infinity, Infinity, Infinity],
   });
-  tiles.forEach((t, i) => {
-    t.position.z = TILE_LEN - i * TILE_LEN;
-    randomizeBuildings(t);
-    seasonTile(t);
-  });
+  for (let i = 0; i < NUM_TILES; i++) {
+    tileZ[i] = TILE_LEN - i * TILE_LEN;
+    world.layoutTile(i, tileZ[i]);
+  }
   setSeason(0,true);
   runner.root.rotation.set(0, 0, 0);
   runner.root.position.set(0, 0, 0);
@@ -739,7 +533,7 @@ function flash(opacity = 0.45) {
 }
 
 function crash() {
-  if (G.state !== 'playing') return;
+  if (G.state !== 'playing' || testInvincible) return;
   G.state = 'crashed';
   G.crashTimer = 0.9;
   G.shake = 0.6;
@@ -748,6 +542,7 @@ function crash() {
 }
 
 function stumble() {
+  if (testInvincible) return;
   if (G.stumbleTimer > 0) {
     crash();
     return;
@@ -761,15 +556,39 @@ function stumble() {
 // =====================================================================
 // Spawning
 // =====================================================================
+// Candy type is chosen per ~12 m stretch so a row never mixes sweets and canes.
+const hash01 = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 function addCoin(x, y, z) {
-  const christmas=-z>=SEASON.end || (-z>=SEASON.start && Math.floor(-z/16)%2===0);
-  const mesh=coinPool.pop() || new THREE.Mesh(coinGeo,halloweenCoin);
-  mesh.geometry=christmas?caneGeo:coinGeo;
-  mesh.material=christmas?caneMat:halloweenCoin;
-  mesh.visible=true;mesh.rotation.set(0,0,0);
-  mesh.position.set(x, y, z);
-  scene.add(mesh);
-  coins.push({ mesh, taken: false, lane: Math.round(x / LANE_W) + 1 });
+  const kind = hash01(Math.floor(-z / 12)) < seasonAt(-z) ? 'cane' : 'candy';
+  const slots = coinSlots[kind];
+  if (slots.length >= COIN_CAP) return;
+  const c = { x, y, z, kind, idx: -1, taken: false, lane: Math.round(x / LANE_W) + 1, spin: Math.random() * 6 };
+  coins.push(c);
+  showCoin(c);
+}
+function showCoin(c) {
+  const slots = coinSlots[c.kind];
+  c.idx = slots.length;
+  slots.push(c);
+  coinBatches[c.kind].count = slots.length;
+  setCoinMatrix(c, 0);
+  coinBatches[c.kind].instanceMatrix.needsUpdate = true;
+}
+function setCoinMatrix(c, t) {
+  _cq.setFromEuler(_ce.set(0, c.spin + t * 3, c.kind === 'cane' ? 0.2 : 0));
+  _cm.compose(_cp.set(c.x, c.y, c.z), _cq, _cs);
+  coinBatches[c.kind].setMatrixAt(c.idx, _cm);
+}
+function hideCoin(c) {
+  if (c.idx < 0) return;
+  const slots = coinSlots[c.kind], last = slots.pop();
+  if (last !== c) { last.idx = c.idx; slots[c.idx] = last; setCoinMatrix(last, 0); }
+  c.idx = -1;
+  coinBatches[c.kind].count = slots.length;
+  coinBatches[c.kind].instanceMatrix.needsUpdate = true;
+}
+function freeCoin(c) {
+  hideCoin(c);
 }
 
 function movingTrainAllowed(lane, z) {
@@ -782,13 +601,13 @@ function spawnObstacle(type, lane, z) {
   const x = laneX(lane);
   let o;
   if (type === 'low') {
-    o = { type, lane, x, w: 2.0, y0: 0, y1: 1.0, zMin: z - 0.15, zMax: z + 0.15, hard: false, mesh: makeLowBarrier() };
+    o = { type, lane, x, w: 2.0, y0: 0, y1: 1.0, zMin: z - 0.15, zMax: z + 0.15, hard: false, mesh: makeBarrier('low', themeAt(z)) };
     o.mesh.position.set(x, 0, z);
   } else if (type === 'high') {
-    o = { type, lane, x, w: 2.0, y0: 1.35, y1: 2.75, zMin: z - 0.1, zMax: z + 0.1, hard: false, mesh: makeHighBarrier() };
+    o = { type, lane, x, w: 2.0, y0: 1.35, y1: 2.75, zMin: z - 0.1, zMax: z + 0.1, hard: false, mesh: makeBarrier('high', themeAt(z)) };
     o.mesh.position.set(x, 0, z);
   } else {
-    const L = Math.round(rand(14, 26));
+    const L = Math.round(rand(14, 26) / 2) * 2; // even lengths share cached geometry
     const ramp = type === 'ramp';
     const moving = type === 'moving';
     const front = ramp ? z - RAMP_LEN : z;
@@ -796,21 +615,21 @@ function spawnObstacle(type, lane, z) {
       type, lane, x, w: TRAIN_W, y0: 0, y1: TRAIN_H - TOP_SNAP,
       zMin: front - L, zMax: front, walkTop: TRAIN_H, ramp, train: true,
       vz: moving ? CONFIG.movingTrainSpeed : 0, hard: !ramp,
-      mesh: makeTrain(L, ramp, moving),
+      mesh: makeTrain(L, ramp, moving, themeAt(z)),
     };
     o.mesh.position.set(x, 0, front);
     if (moving) {
       // clear coins this train would drive through
       for (const c of coins) {
-        if (c.lane === lane && c.mesh.position.z > z - 1) {
+        if (c.lane === lane && c.z > z - 1 && !c.taken) {
           c.taken = true;
-          c.mesh.visible = false;
+          hideCoin(c);
         }
       }
     }
   }
   o.prevZMax = o.zMax;
-  scene.add(o.mesh);
+  o.poolKind = o.train ? 'train' : o.mesh.userData.kind;
   obstacles.push(o);
   G.laneEnd[lane] = Math.min(G.laneEnd[lane], o.zMin);
   return o;
@@ -1036,10 +855,9 @@ function updatePlaying(dt) {
   // coins
   for (const c of coins) {
     if (c.taken) continue;
-    const p = c.mesh.position;
-    if (Math.abs(p.x - G.px) < 0.85 && Math.abs(p.z - G.pz) < 0.9 && Math.abs(p.y - (G.py + h / 2)) < 1.15) {
+    if (Math.abs(c.x - G.px) < 0.85 && Math.abs(c.z - G.pz) < 0.9 && Math.abs(c.y - (G.py + h / 2)) < 1.15) {
       c.taken = true;
-      c.mesh.visible = false;
+      hideCoin(c);
       G.coins++;
       beep(1320, 0.07, 'square', 0.025, 1.3);
     }
@@ -1052,23 +870,21 @@ function updatePlaying(dt) {
 
 function recycle() {
   const camZ = G.pz + 8;
-  for (const t of tiles) {
-    if (t.position.z - TILE_LEN / 2 > camZ) {
-      t.position.z -= NUM_TILES * TILE_LEN;
-      randomizeBuildings(t);
-      seasonTile(t);
+  for (let i = 0; i < NUM_TILES; i++) {
+    if (tileZ[i] - TILE_LEN / 2 > camZ) {
+      tileZ[i] -= NUM_TILES * TILE_LEN;
+      world.layoutTile(i, tileZ[i]);
     }
   }
   for (let i = obstacles.length - 1; i >= 0; i--) {
     if (obstacles[i].zMin > G.pz + DESPAWN_BEHIND) {
-      scene.remove(obstacles[i].mesh);
+      release(obstacles[i].poolKind, obstacles[i].mesh);
       obstacles.splice(i, 1);
     }
   }
   for (let i = coins.length - 1; i >= 0; i--) {
-    if (coins[i].mesh.position.z > G.pz + DESPAWN_BEHIND) {
-      scene.remove(coins[i].mesh);
-      coinPool.push(coins[i].mesh);
+    if (coins[i].z > G.pz + DESPAWN_BEHIND) {
+      freeCoin(coins[i]);
       coins.splice(i, 1);
     }
   }
@@ -1151,8 +967,6 @@ function updateCamera(dt, t) {
     camera.fov = fov;
     camera.updateProjectionMatrix();
   }
-  sun.position.set(G.px + 8, 22, G.pz + 6);
-  sun.target.position.set(G.px, 0, G.pz - 12);
 }
 
 let lastScore = -1;
@@ -1167,15 +981,24 @@ function frame(timestamp) {
   timer.update(timestamp);
   const raw = timer.getDelta();
   const dt = Math.min(raw, 0.1);
-  if(raw>0 && raw<.25)renderAvg=renderAvg*.94+raw*1000*.06;
-  qualityClock+=dt;
-  if (qualityClock>=1.1) {
-    qualityClock=0;
-    if(renderAvg>24 && renderRatio>.65){
-      renderRatio=Math.max(.65,renderRatio-.15);renderer.setPixelRatio(renderRatio);
-    } else if(renderAvg<17.5 && renderRatio<maxPixelRatio && ++slowFrames>=6){
-      slowFrames=0;renderRatio=Math.min(maxPixelRatio,renderRatio+.05);renderer.setPixelRatio(renderRatio);
-    } else if(renderAvg>=17.5)slowFrames=0;
+  if (raw > 0 && raw < 0.25) renderAvg = renderAvg * 0.95 + raw * 1000 * 0.05;
+  qualityClock += dt;
+  if (qualityClock >= 1.5) {
+    qualityClock = 0;
+    const now = timer.getElapsed();
+    let next = renderRatio;
+    if (quality.trial) {
+      // A resolution drop that did not speed frames up means the device is frame-capped
+      // (e.g. iPhone Low Power Mode at 30 fps): undo it and stop trying for a while.
+      if (renderAvg > quality.trial.avg * 0.9) { next = quality.trial.ratio; quality.holdUntil = now + 25; }
+      quality.trial = null;
+    } else if (renderAvg > 19.5 && renderRatio > minPixelRatio && now > quality.holdUntil) {
+      quality.trial = { ratio: renderRatio, avg: renderAvg };
+      next = Math.max(minPixelRatio, renderRatio - 0.2); fastStreak = 0;
+    } else if (renderAvg < 17.4) {
+      if (++fastStreak >= 4 && renderRatio < maxPixelRatio) { next = Math.min(maxPixelRatio, renderRatio + 0.1); fastStreak = 0; }
+    } else fastStreak = 0;
+    if (next !== renderRatio) { renderRatio = next; renderer.setPixelRatio(renderRatio); updatePixelScale(); }
   }
   const t = timer.getElapsed();
 
@@ -1185,11 +1008,12 @@ function frame(timestamp) {
     if (G.crashTimer <= 0) gameOver();
   }
 
-  for (const c of coins) if (!c.taken) c.mesh.rotation.y += dt * 3;
+  for (const c of coins) if (c.idx >= 0) setCoinMatrix(c, t);
+  if (coins.length) { coinBatches.candy.instanceMatrix.needsUpdate = true; coinBatches.cane.instanceMatrix.needsUpdate = true; }
   animateRunner(dt, t);
   updateCamera(dt, t);
   setSeason(-G.pz);
-  updateSnow(dt);
+  world.update(t, dt, camera, G.pz, seasonMix, pixelScale);
   updateHud();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -1202,9 +1026,21 @@ requestAnimationFrame(frame);
 // Small debug handle (handy for testing in the console)
 window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFIG,
   get model() { return {status: modelStatus, clip: glb?.current?.getClip().name, actions: Object.keys(glb?.actions || {}), scale: glb?.pivot.scale.y, time: glb?.current?.time}; },
-  get season(){return {name:seasonName,mix:seasonMix}}, get performance(){return {ratio:renderRatio,frameMs:renderAvg,drawCalls:renderer.info.render.calls}},
+  get season(){return {name:currentSeason,mix:seasonMix}}, get performance(){return {ratio:renderRatio,frameMs:renderAvg,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,programs:renderer.info.programs?.length,freeCandy:COIN_CAP-coinSlots.candy.length,freeCanes:COIN_CAP-coinSlots.cane.length,pooled:[...pools.values()].reduce((a,l)=>a+l.length,0)}},
+  testSpawn(type, lane, dz){ return spawnObstacle(type, lane, G.pz - dz).type; }, get testTime(){ return performance.now(); },
   // Deterministic integration test hooks; no external service or network access.
   measureHeight(){ if(!glb) return null; const b=skinnedBounds(glb.model); return {height:b.max.y-b.min.y, bottom:b.min.y-G.py}; },
+  set invincible(v) { testInvincible = !!v; },
+  // Jump straight to a distance (tests/preview only): clears the track ahead and rebuilds tiles.
+  teleport(d, clear = false) {
+    for (const o of obstacles) release(o.poolKind, o.mesh);
+    obstacles.length = 0;
+    for (const c of coins) freeCoin(c);
+    coins.length = 0;
+    G.pz = -d; G.nextRowZ = G.pz - 40; G.laneEnd = [Infinity, Infinity, Infinity];
+    for (let i = 0; i < NUM_TILES; i++) { tileZ[i] = Math.round(G.pz / TILE_LEN) * TILE_LEN + TILE_LEN - i * TILE_LEN; world.layoutTile(i, tileZ[i]); }
+    if (clear) G.nextRowZ = G.pz - 400; else spawnAhead();
+  },
   testSeason(distance){setSeason(distance,true);}, testHighGate(){spawnObstacle('high',G.lane,G.pz-5);}
 
 };

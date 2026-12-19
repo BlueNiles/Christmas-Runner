@@ -166,18 +166,36 @@ export function clipFromPoses(name, keys) {
   return new THREE.AnimationClip(name, times[times.length - 1], tracks);
 }
 
-// Slide: drops into the pose, holds with a light skid wobble, then rises.
+// Interpolate two pose specs (aim directions and hip drop).
+function blendSpecs(a, b, k) {
+  const dirs = new Map(a.aims.map(([n, c, d]) => [n + '>' + c, d]));
+  const aims = b.aims.map(([n, c, d]) => {
+    const da = dirs.get(n + '>' + c);
+    if (!da) return [n, c, d];
+    const v = new THREE.Vector3().fromArray(da).normalize().lerp(new THREE.Vector3().fromArray(d).normalize(), k);
+    return [n, c, v.toArray()];
+  });
+  return { hipsDrop: a.hipsDrop + (b.hipsDrop - a.hipsDrop) * k, aims };
+}
+
+// Slide: crouches (feet under the body, which blends cleanly with running),
+// drops into the slide, skids with a light wobble, then rises back to a crouch.
 export function createSlideClip(model, duration, base) {
   const slide = samplePose(model, SLIDE_POSE, base);
   if (!slide) return null;
-  const crouch = samplePose(model, { ...SLIDE_POSE, hipsDrop: 0.3 }, base);
+  const crouchSpec = { ...LAND_POSE, hipsDrop: 0.26 };
+  const crouch = samplePose(model, crouchSpec, base);
+  // grounded halfway pose so the feet never dip through the floor mid-transition
+  const mid = samplePose(model, blendSpecs(crouchSpec, SLIDE_POSE, 0.5), base);
   const up = worldYOffset(model, 0.012), down = up.map((v) => -v);
   const d = duration;
   const clip = clipFromPoses('RunnerSlide', [
     { t: 0, pose: crouch },
-    { t: 0.11, pose: slide, offset: down },
+    { t: 0.065, pose: mid },
+    { t: 0.13, pose: slide, offset: down },
     { t: d * 0.45, pose: slide, offset: up },
-    { t: d - 0.16, pose: slide },
+    { t: d - 0.17, pose: slide },
+    { t: d - 0.085, pose: mid },
     { t: d, pose: crouch },
   ]);
   return { clip, height: slide.height };

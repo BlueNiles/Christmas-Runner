@@ -19,6 +19,7 @@ jobs:
         run: |
           python -m http.server 8000 --bind 127.0.0.1 >/tmp/runner-server.log 2>&1 &
           python tests/browser_smoke.py
+          python tests/gameplay_test.py
       - name: Test the standalone file with no server
         run: |
           python tools/build_private_preview.py /tmp/Christmas-Runner-Play.html
