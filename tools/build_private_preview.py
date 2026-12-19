@@ -23,6 +23,8 @@ if (root/'assets/house.glb').exists(): models['House']=base64.b64encode((root/'a
 if (root/'assets/hoka.glb').exists(): models['Hoka']=base64.b64encode((root/'assets/hoka.glb').read_bytes()).decode()
 if (root/'assets/cruz.glb').exists(): models['Cruz']=base64.b64encode((root/'assets/cruz.glb').read_bytes()).decode()
 source=(root/'index.html').read_text()
+for img in sorted((root/'assets/portraits').glob('*.webp')):
+ source=source.replace('assets/portraits/'+img.name,'data:image/webp;base64,'+base64.b64encode(img.read_bytes()).decode())
 license_text=(root/'LICENSE').read_text()+'\n\n'+(root/'vendor/three/LICENSE').read_text()
 source=source.replace('</head>', '<!--\n'+license_text.replace('--','- -')+'\n-->\n</head>', 1)
 source=re.sub(r'<script type="importmap">.*?</script>','',source,flags=re.S)

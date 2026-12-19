@@ -66,10 +66,37 @@
     }
     .btn:disabled { opacity: .55; animation: none; cursor: wait; }
     @keyframes pulse { 50% { transform: scale(1.06); } }
-    .picker { display: flex; gap: 10px; }
-    .pick { min-width: 84px; padding: 10px 18px; border-radius: 14px; border: 2px solid #ffffff55; background: #0a142e80;
-      color: #fff; font: 800 18px system-ui, sans-serif; cursor: pointer; }
-    .pick.selected { border-color: #ffd23f; background: #ffd23f; color: #3b2400; }
+    /* character select */
+    .choose { font-size: 13px; font-weight: 900; letter-spacing: 3px; text-transform: uppercase; color: #ffcf70;
+      text-shadow: 0 2px 0 rgba(0,0,0,.35); margin-top: 4px; }
+    .picker { display: flex; gap: clamp(8px, 2.5vw, 16px); justify-content: center; }
+    .pick { position: relative; width: clamp(96px, 27vw, 148px); padding: 0 0 10px; border-radius: 20px; cursor: pointer;
+      border: 2px solid #ffffff30; color: #fff; font: 900 17px system-ui, sans-serif; letter-spacing: .5px;
+      background: radial-gradient(120% 70% at 50% 100%, #ff9a3c55 0%, transparent 60%),
+                  linear-gradient(180deg, #3a2a63 0%, #1b1640 100%);
+      box-shadow: 0 6px 0 #0b0a1f, 0 10px 24px rgba(0,0,0,.35);
+      transition: transform .18s ease, border-color .18s, box-shadow .18s; overflow: hidden;
+      -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+    .pick::before { /* snowy sparkle band along the top */
+      content: ''; position: absolute; inset: 0 0 auto 0; height: 34%;
+      background: radial-gradient(2px 2px at 20% 30%, #fff9 50%, transparent 51%), radial-gradient(1.5px 1.5px at 70% 18%, #fff8 50%, transparent 51%),
+                  radial-gradient(2px 2px at 85% 55%, #fff6 50%, transparent 51%), radial-gradient(1.5px 1.5px at 40% 65%, #fff7 50%, transparent 51%);
+      pointer-events: none; }
+    .pick img { display: block; width: 100%; aspect-ratio: 3 / 4; box-sizing: border-box; padding: 10px 6px 0; object-fit: contain; object-position: 50% 100%;
+      filter: drop-shadow(0 6px 6px rgba(0,0,0,.45)); transition: transform .25s ease; pointer-events: none; }
+    .pick .pick-name { display: inline-block; margin-top: 6px; padding: 4px 14px; border-radius: 999px; background: #ffffff1c; }
+    .pick:hover { transform: translateY(-3px); }
+    .pick.selected { border-color: #ffd23f; transform: translateY(-6px) scale(1.04);
+      box-shadow: 0 6px 0 #b4561a, 0 0 0 4px #ffd23f40, 0 14px 30px rgba(255,170,60,.35); }
+    .pick.selected img { transform: scale(1.03); transform-origin: 50% 100%; }
+    .pick.selected .pick-name { background: #ffd23f; color: #3b2400; }
+    .pick.selected::after { content: '\2713'; position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; border-radius: 50%;
+      background: #ffd23f; color: #3b2400; font: 900 14px/24px system-ui, sans-serif; box-shadow: 0 2px 0 #b4561a; }
+    .pick.loading img { opacity: .45; }
+    .pick.loading::after { content: ''; border: 3px solid #3b2400; border-top-color: transparent; width: 14px; height: 14px; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .hint { font-size: 13px; opacity: .8; }
+    @media (max-height: 700px) { .title { font-size: clamp(34px, 7vw, 60px); } .subtitle.intro { display: none; } .pick { width: clamp(86px, 24vw, 120px); } }
     .stat { font-size: 22px; font-weight: 800; }
     .stat span { color: #ffd23f; }
     .new-best { color: #ffd23f; font-weight: 900; font-size: 18px; animation: pulse 1s infinite; }
@@ -104,19 +131,20 @@
 
   <div class="overlay" id="menu">
     <div class="title">HOLIDAY<br />RUSH</div>
-    <p class="subtitle">Run through Halloween night until Christmas magic takes over. Dodge trains, jump barriers, slide under signs and collect candy.</p>
+    <p class="subtitle intro">Run through Halloween night until Christmas magic takes over. Dodge trains, jump barriers, slide under signs and collect candy.</p>
+    <div class="choose">Choose your runner</div>
+    <div class="picker" role="radiogroup" aria-label="Choose your runner">
+      <button class="pick" data-character="L" role="radio" aria-label="L"><img src="assets/portraits/L.webp" alt=""><span class="pick-name">L</span></button>
+      <button class="pick" data-character="Cruz" role="radio" aria-label="Cruz"><img src="assets/portraits/Cruz.webp" alt=""><span class="pick-name">Cruz</span></button>
+      <button class="pick" data-character="Hoka" role="radio" aria-label="Hoka"><img src="assets/portraits/Hoka.webp" alt=""><span class="pick-name">Hoka</span></button>
+    </div>
+    <button class="btn" id="play-btn">Tap to play</button>
     <div class="keys">
       <b class="kb">← → / A D</b><span>Swipe left / right to change lanes</span>
       <b class="kb">↑ / W / Space</b><span>Swipe up to jump</span>
       <b class="kb">↓ / S</b><span>Swipe down to slide</span>
     </div>
-    <p class="subtitle">Snow starts at 200 m. Christmas arrives at 560 m.</p>
-    <div class="picker" role="group" aria-label="Choose your runner">
-      <button class="pick" data-character="L">L</button>
-      <button class="pick" data-character="Cruz">Cruz</button>
-      <button class="pick" data-character="Hoka">Hoka</button>
-    </div>
-    <button class="btn" id="play-btn">Tap to play</button>
+    <p class="hint">Snow starts at 200 m. Christmas arrives at 560 m.</p>
   </div>
 
   <div class="overlay hidden" id="paused">

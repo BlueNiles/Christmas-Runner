@@ -298,6 +298,7 @@ if (CONFIG.playerModel) playButton.disabled = true;
 function finishModelLoad(status) {
   modelStatus = status === 'fallback' && glb ? 'ready' : status;
   playButton.disabled = false;
+  document.querySelectorAll('.pick.loading').forEach((b) => b.classList.remove('loading'));
   loadLabel.textContent = status === 'ready' ? '' : 'Character unavailable — using the default runner.';
 }
 function inPlaceJump(clip, restHips) {
@@ -327,7 +328,12 @@ function useCharacter(rec) {
 function loadCharacter(id) {
   characterId = id;
   try { localStorage.setItem('holidayRushCharacter', id); } catch { /* private mode */ }
-  document.querySelectorAll('[data-character]').forEach((b) => b.classList.toggle('selected', b.dataset.character === id));
+  document.querySelectorAll('[data-character]').forEach((b) => {
+    const on = b.dataset.character === id;
+    b.classList.toggle('selected', on);
+    b.setAttribute('aria-checked', on);
+    b.classList.toggle('loading', on && !characterCache.has(id));
+  });
   if (characterCache.has(id)) { useCharacter(characterCache.get(id)); playGlbAction(G.state === 'menu' ? 'idle' : 'run'); finishModelLoad('ready'); return; }
   modelStatus = 'loading';
   playButton.disabled = true;
@@ -868,6 +874,13 @@ window.addEventListener('keydown', (e) => {
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(k)) e.preventDefault();
   if (k === 'KeyP' || k === 'Escape') { G.state === 'paused' ? resumeGame() : pauseGame(); return; }
   if (G.state === 'paused') { if (k === 'Enter' || k === 'Space') resumeGame(); return; }
+  if (G.state === 'menu' && (k === 'ArrowLeft' || k === 'ArrowRight' || k === 'KeyA' || k === 'KeyD')) {
+    // pick a runner with the arrow keys on the start screen
+    const ids = Object.keys(CONFIG.characters), i = ids.indexOf(characterId);
+    const next = ids[(i + (k === 'ArrowRight' || k === 'KeyD' ? 1 : ids.length - 1)) % ids.length];
+    if (modelStatus !== 'loading') loadCharacter(next);
+    return;
+  }
   if (G.state === 'menu' || (G.state === 'over' && performance.now() - G.overAt > 400)) {
     if (k === 'Enter' || k === 'Space') startGame();
     return;
