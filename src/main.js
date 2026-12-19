@@ -18,6 +18,7 @@ const CONFIG = {
   characters: {
     L: { name: 'L', url: globalThis.__runnerPrivateModels?.L || globalThis.__runnerPrivateModelURL || 'assets/player.glb' },
     Cruz: { name: 'Cruz', url: globalThis.__runnerPrivateModels?.Cruz || 'assets/cruz.glb' },
+    Hoka: { name: 'Hoka', url: globalThis.__runnerPrivateModels?.Hoka || 'assets/hoka.glb' },
   },
   playerModelHeight: 1.75,        // model is auto-scaled to this height (metres)
   playerModelRotationY: Math.PI, // most generated models face +Z; the runner runs toward -Z

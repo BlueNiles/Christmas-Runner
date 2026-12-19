@@ -67,7 +67,7 @@
     .btn:disabled { opacity: .55; animation: none; cursor: wait; }
     @keyframes pulse { 50% { transform: scale(1.06); } }
     .picker { display: flex; gap: 10px; }
-    .pick { min-width: 96px; padding: 10px 18px; border-radius: 14px; border: 2px solid #ffffff55; background: #0a142e80;
+    .pick { min-width: 84px; padding: 10px 18px; border-radius: 14px; border: 2px solid #ffffff55; background: #0a142e80;
       color: #fff; font: 800 18px system-ui, sans-serif; cursor: pointer; }
     .pick.selected { border-color: #ffd23f; background: #ffd23f; color: #3b2400; }
     .stat { font-size: 22px; font-weight: 800; }
@@ -114,6 +114,7 @@
     <div class="picker" role="group" aria-label="Choose your runner">
       <button class="pick" data-character="L">L</button>
       <button class="pick" data-character="Cruz">Cruz</button>
+      <button class="pick" data-character="Hoka">Hoka</button>
     </div>
     <button class="btn" id="play-btn">Tap to play</button>
   </div>

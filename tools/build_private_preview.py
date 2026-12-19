@@ -20,6 +20,7 @@ for name,path,deps in modules:
  data.append([name,base64.b64encode((root/path).read_bytes()).decode(),deps])
 models={'L':base64.b64encode((root/'assets/player.glb').read_bytes()).decode()}
 if (root/'assets/house.glb').exists(): models['House']=base64.b64encode((root/'assets/house.glb').read_bytes()).decode()
+if (root/'assets/hoka.glb').exists(): models['Hoka']=base64.b64encode((root/'assets/hoka.glb').read_bytes()).decode()
 if (root/'assets/cruz.glb').exists(): models['Cruz']=base64.b64encode((root/'assets/cruz.glb').read_bytes()).decode()
 source=(root/'index.html').read_text()
 license_text=(root/'LICENSE').read_text()+'\n\n'+(root/'vendor/three/LICENSE').read_text()

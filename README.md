@@ -126,3 +126,10 @@ Upstream: https://github.com/AmineDehane/subway-surfers (commit 50c8933bc448f49c
   is 38 m away. `landmark.doorExit()` gives the spot and direction for a future chasing character.
 - Rebuild from a new Meshy download: `node tools/build_house.mjs in.glb door_leaf.jpg assets/house.glb`.
 - Pause: the II button (top right), P or Esc; the game also pauses when the app goes to the background.
+
+## Version 6 – Hoka
+
+- `assets/hoka.glb` (private family asset, Meshy Private licence, A-pose, 30K quad remesh, auto-rig,
+  Mixamo skeleton export with Running/Idle/Jump) is a third selectable runner.
+- `tools/build_hoka.mjs` applies the same face fix as Cruz (head and chin follow the Head bone
+  rigidly, no "soggy" face on jumps) and optimises to 1.7 MB.
