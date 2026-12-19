@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createSlideClip, createLandClip, skinnedBounds } from './character.js';
-import { Landmark } from './landmark.js';
+import { Landmark, trainBlocksHouse } from './landmark.js';
 import { World, SEASON, seasonAt, seasonName } from './world.js';
 import * as P from './props.js';
 import { addWatch, addShirtFlutter, updateShirtFlutter, cruzRegions } from './cruz.js';
@@ -506,6 +506,8 @@ const ui = {
   newBest: document.getElementById('new-best'),
   flash: document.getElementById('flash'),
   loading: document.getElementById('loading'),
+  pauseBtn: document.getElementById('pause-btn'),
+  paused: document.getElementById('paused'),
 };
 
 function loadBest() {
@@ -581,11 +583,36 @@ function startGame() {
   G.state = 'playing';
   ui.menu.classList.add('hidden');
   ui.over.classList.add('hidden');
+  ui.paused.classList.add('hidden');
+  ui.pauseBtn.classList.remove('hidden');
   beep(520, 0.1, 'square', 0.04, 1.5);
+}
+
+function pauseGame() {
+  if (G.state !== 'playing') return;
+  G.state = 'paused';
+  ui.paused.classList.remove('hidden');
+  ui.pauseBtn.textContent = '\u25B6';
+}
+function resumeGame() {
+  if (G.state !== 'paused') return;
+  G.state = 'playing';
+  ui.paused.classList.add('hidden');
+  ui.pauseBtn.textContent = 'II';
+}
+function quitToMenu() {
+  if (G.state !== 'paused') return;
+  ui.paused.classList.add('hidden');
+  ui.pauseBtn.classList.add('hidden');
+  ui.pauseBtn.textContent = 'II';
+  resetGame();
+  G.state = 'menu';
+  ui.menu.classList.remove('hidden');
 }
 
 function gameOver() {
   G.state = 'over';
+  ui.pauseBtn.classList.add('hidden');
   G.overAt = performance.now();
   const isBest = G.score > G.best;
   if (isBest) {
@@ -727,12 +754,13 @@ function spawnRow(z) {
   const placed = [];
   for (const lane of lanes.slice(0, wanted)) {
     const canHard = !middleBusy && hardCount < 2;
+    const nearHouse = trainBlocksHouse(lane, dist); // keep the family house in view
     const type = weighted({
       low: 0.26,
       high: 0.24,
-      ramp: 0.2,
-      train: canHard ? 0.2 + 0.1 * diff : 0,
-      moving: canHard && dist > 250 && movingTrainAllowed(lane, z) ? 0.05 + 0.12 * diff : 0,
+      ramp: nearHouse ? 0 : 0.2,
+      train: canHard && !nearHouse ? 0.2 + 0.1 * diff : 0,
+      moving: canHard && !nearHouse && !trainBlocksHouse(lane, dist - 120) && dist > 250 && movingTrainAllowed(lane, z) ? 0.05 + 0.12 * diff : 0,
     });
     if (type === 'train' || type === 'moving') hardCount++;
     placed.push(spawnObstacle(type, lane, z));
@@ -837,6 +865,8 @@ function roll() {
 window.addEventListener('keydown', (e) => {
   const k = e.code;
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(k)) e.preventDefault();
+  if (k === 'KeyP' || k === 'Escape') { G.state === 'paused' ? resumeGame() : pauseGame(); return; }
+  if (G.state === 'paused') { if (k === 'Enter' || k === 'Space') resumeGame(); return; }
   if (G.state === 'menu' || (G.state === 'over' && performance.now() - G.overAt > 400)) {
     if (k === 'Enter' || k === 'Space') startGame();
     return;
@@ -864,6 +894,13 @@ window.addEventListener('pointermove', (e) => {
 });
 window.addEventListener('pointerup', () => (gesture = null));
 window.addEventListener('pointercancel', () => (gesture = null));
+
+// pause: button (tap/click), P or Esc, and automatically when the app goes to the background
+for (const ev of ['pointerdown', 'touchstart']) ui.pauseBtn.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+ui.pauseBtn.addEventListener('click', (e) => { e.stopPropagation(); G.state === 'paused' ? resumeGame() : pauseGame(); });
+document.getElementById('resume-btn').addEventListener('click', (e) => { e.stopPropagation(); resumeGame(); });
+document.getElementById('quit-btn').addEventListener('click', (e) => { e.stopPropagation(); quitToMenu(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
 
 ui.menu.addEventListener('click', startGame);
 ui.over.addEventListener('click', () => {
@@ -1101,6 +1138,7 @@ function frame(timestamp) {
     if (next !== renderRatio) { renderRatio = next; renderer.setPixelRatio(renderRatio); updatePixelScale(); }
   }
   const t = timer.getElapsed();
+  if (G.state === 'paused') { renderer.render(scene, camera); requestAnimationFrame(frame); return; }
 
   if (G.state === 'playing') { const steps=Math.max(1,Math.ceil(dt/(1/60))); for(let i=0;i<steps && G.state==='playing';i++)updatePlaying(dt/steps); }
   else if (G.state === 'crashed') {
@@ -1153,8 +1191,9 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
     landmark.reset(G.pz);
     if (clear) G.nextRowZ = G.pz - 400; else spawnAhead();
   },
-  get house() { const ex = landmark.doorExit(); return { ready: landmark.ready, slot: landmark.slot, distance: landmark.slotDistance(), door: landmark.door.angle, open: landmark.doorOpen, exit: ex && { position: ex.position.toArray(), forward: ex.forward.toArray() } }; },
+  get house() { const ex = landmark.doorExit(); return { ready: landmark.ready, slot: landmark.slot, side: landmark.side, distance: landmark.slotDistance(), door: landmark.door.angle, open: landmark.doorOpen, exit: ex && { position: ex.position.toArray(), forward: ex.forward.toArray() } }; },
   houseDoor(open) { open ? landmark.openDoor() : landmark.closeDoor(); },
+  pause: pauseGame, resume: resumeGame,
   testSeason(distance){setSeason(distance,true);}, testHighGate(){spawnObstacle('high',G.lane,G.pz-5);}
 
 };

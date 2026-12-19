@@ -118,8 +118,11 @@ Upstream: https://github.com/AmineDehane/subway-surfers (commit 50c8933bc448f49c
 
 - `assets/house.glb` (private family asset, made in Meshy with the Private licence) is the real
   family house, built from a photo, simplified to ~22k triangles / 0.8 MB.
-- It stands on the right of the street at 150 m, then every 900 m (`src/landmark.js`, `LANDMARK`).
-  Procedural houses are skipped where it stands.
+- It appears in every season and on both sides: 150 m (Halloween, right), 400 m (Winter magic,
+  left), 700 m (Christmas, right), then every 330 m, alternating sides (`src/landmark.js`, `LANDMARK`).
+  Procedural houses are skipped where it stands, no trains or ramps spawn in the lane beside it,
+  and snow settles on its roof at Christmas.
 - The front door is a separate hinged piece (`DoorHinge` node). It bursts open when the runner
   is 38 m away. `landmark.doorExit()` gives the spot and direction for a future chasing character.
 - Rebuild from a new Meshy download: `node tools/build_house.mjs in.glb door_leaf.jpg assets/house.glb`.
+- Pause: the II button (top right), P or Esc; the game also pauses when the app goes to the background.

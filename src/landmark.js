@@ -5,12 +5,34 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 export const LANDMARK = {
-  first: 150,     // metres from the start of the first appearance
-  every: 900,     // then again every this many metres
-  side: 1,        // +1 right of the track, -1 left
+  // One appearance in every season (Halloween, Winter magic, Christmas), then every
+  // `every` metres; sides alternate right/left starting on the right.
+  first: [150, 400, 700],
+  every: 330,
   scale: 9.5,     // model units -> metres (front door ~2 m tall)
   openAhead: 38,  // the door bursts open when the runner is this far before the house
+  clearBefore: 85, clearAfter: 15, // no trains in the house-side lane over this stretch
 };
+
+export function slotDistance(n) {
+  const F = LANDMARK.first;
+  return n < F.length ? F[n] : F[F.length - 1] + (n - F.length + 1) * LANDMARK.every;
+}
+export const slotSide = (n) => (n % 2 === 0 ? 1 : -1);
+// index of the appearance nearest to distance d
+export function nearestSlot(d) {
+  const F = LANDMARK.first, last = F[F.length - 1];
+  let n = d <= last ? F.reduce((b, x, i) => (Math.abs(x - d) < Math.abs(F[b] - d) ? i : b), 0)
+    : F.length - 1 + Math.round((d - last) / LANDMARK.every);
+  for (const k of [n - 1, n + 1]) if (k >= 0 && Math.abs(slotDistance(k) - d) < Math.abs(slotDistance(n) - d)) n = k;
+  return n;
+}
+// Should a train be kept out of this lane at distance d (it would hide the house)?
+export function trainBlocksHouse(lane, d, trainLen = 26) {
+  const n = nearestSlot(d), D = slotDistance(n);
+  const houseLane = slotSide(n) > 0 ? 2 : 0;
+  return lane === houseLane && d + trainLen > D - LANDMARK.clearBefore && d < D + LANDMARK.clearAfter;
+}
 
 const OPEN_ANGLE = 1.75; // radians, door swings out towards the porch
 
@@ -32,7 +54,7 @@ export class Landmark {
   }
 
   _setup(model, pathMat) {
-    const S = LANDMARK.scale, side = LANDMARK.side;
+    const S = LANDMARK.scale, side = 1; // built on the right; the root turns it round for the left
     // Lambert like the rest of the street; a little self-light so it reads at night.
     model.traverse((o) => {
       if (!o.isMesh) return;
@@ -45,6 +67,7 @@ export class Landmark {
           map: old.map, color: old.map ? 0xffffff : old.color,
           emissive: old.map ? 0xffffff : 0x000000, emissiveMap: old.map || null, emissiveIntensity: 0.22,
         });
+        if (o.name === 'House') this._addSnow(o.material);
       }
       old.dispose();
       o.matrixAutoUpdate = o.name === 'DoorLeaf' || o.name === 'DoorHinge' ? o.matrixAutoUpdate : false;
@@ -84,19 +107,31 @@ export class Landmark {
     this.place();
   }
 
-  slotDistance(n = this.slot) { return LANDMARK.first + n * LANDMARK.every; }
+  // Snow settles on the roof as the street turns to Christmas (upward-facing surfaces).
+  _addSnow(mat) {
+    this.snow = { value: 0 };
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uSnow = this.snow;
+      sh.vertexShader = 'varying float vUp;\n' + sh.vertexShader.replace('#include <defaultnormal_vertex>',
+        '#include <defaultnormal_vertex>\n vUp = normalize(mat3(modelMatrix) * objectNormal).y;');
+      sh.fragmentShader = 'uniform float uSnow;\nvarying float vUp;\n' + sh.fragmentShader
+        .replace('#include <map_fragment>', '#include <map_fragment>\n float snowK = uSnow * smoothstep(0.5, 0.78, vUp);\n diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.96, 1.0), snowK);')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance = mix(totalEmissiveRadiance, vec3(0.2, 0.21, 0.23), snowK);');
+    };
+  }
+
+  slotDistance(n = this.slot) { return slotDistance(n); }
+  get side() { return slotSide(this.slot); }
 
   // world layout asks this so no procedural house is built on top of ours
   blocks(z, side) {
-    if (side !== LANDMARK.side) return false;
-    const d = -z;
-    const n = Math.round((d - LANDMARK.first) / LANDMARK.every);
-    if (n < 0) return Math.abs(d - LANDMARK.first) < this.halfLen + 5;
-    return Math.abs(d - this.slotDistance(n)) < this.halfLen + 5;
+    const d = -z, n = nearestSlot(d);
+    return side === slotSide(n) && Math.abs(d - slotDistance(n)) < this.halfLen + 5;
   }
 
   place() {
     this.root.position.z = -this.slotDistance();
+    this.root.rotation.y = this.side > 0 ? 0 : Math.PI; // turn round to stand on the left
     this.root.visible = this.ready;
     this.root.updateMatrixWorld(true);
     this.closeDoor(true);
@@ -105,7 +140,9 @@ export class Landmark {
   // Jump to the first appearance ahead of distance d (restart/teleport)
   reset(playerZ) {
     const d = -playerZ;
-    this.slot = Math.max(0, Math.ceil((d - LANDMARK.first - 30) / LANDMARK.every));
+    let n = 0;
+    while (slotDistance(n) + 40 < d) n++;
+    this.slot = n;
     this.place();
   }
 
@@ -121,7 +158,7 @@ export class Landmark {
     if (!this.ready) return null;
     const b = this.box, S = LANDMARK.scale;
     const p = new THREE.Vector3(0.2185, b.min.y, -0.06).applyMatrix4(this.pivot.children[0].matrixWorld);
-    const forward = new THREE.Vector3(-LANDMARK.side, 0, 0); // towards the track
+    const forward = new THREE.Vector3(-this.side, 0, 0); // towards the track
     p.y = Math.max(0, p.y);
     return { position: p, forward, scale: S };
   }
@@ -142,6 +179,7 @@ export class Landmark {
     this.door.angle = Math.min(OPEN_ANGLE + 0.12, Math.max(0, this.door.angle + this.door.vel * dt));
     if (Math.abs(this.door.vel) > 1e-4 || Math.abs(this.door.target - this.door.angle) > 1e-4) this._applyDoor();
     // warm hall light inside: amber at Halloween, cosy at Christmas
+    if (this.snow) this.snow.value = Math.min(1, Math.max(0, (season - 0.4) / 0.45));
     if (this.doorwayMat) this.doorwayMat.color.setRGB(0.024 - season * 0.004, 0.012 + season * 0.004, 0.006);
   }
 }

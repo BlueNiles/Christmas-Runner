@@ -103,8 +103,34 @@ with sync_playwright() as p:
     check('door exit spot sits beside the track, facing it', ex[0] > 12 and abs(ex[1]) < 0.3 and abs(-ex[2] - 150) < 4 and h1['exit']['forward'][0] < 0, h1['exit'])
     pg.wait_for_function("-__game.G.pz > 195", timeout=60000)
     h2 = pg.evaluate('__game.house')
-    check('house moves on to its next appearance with the door shut', h2['slot'] == 1 and h2['distance'] == 1050 and h2['door'] < 0.05, h2)
+    check('house moves on to its next appearance (left side) with the door shut', h2['slot'] == 1 and h2['distance'] == 400 and h2['side'] == -1 and h2['door'] < 0.05, h2)
+    pg.evaluate("__game.teleport(350, true)")
+    pg.wait_for_function("-__game.G.pz > 385", timeout=60000); time.sleep(0.3)
+    h3 = pg.evaluate('__game.house')
+    check('left-side house: door opens and exit faces the track', h3['open'] and h3['exit']['position'][0] < -12 and h3['exit']['forward'][0] > 0, h3)
+    slots = pg.evaluate("[0,1,2,3,4].map(n => { __game.teleport([150,400,700,1030,1360][n] - 50, true); const h = __game.house; return [h.distance, h.side, __game.season.name]; })")
+    # 150 m Halloween, 400 m Winter magic (200-560), 700 m+ Christmas
+    check('house appears in every season, alternating sides', [x[1] for x in slots] == [1, -1, 1, -1, 1] and [x[0] for x in slots] == [150, 400, 700, 1030, 1360], slots)
+    blocked = 0
+    for start in (60, 70, 80, 90, 100, 310, 320, 330, 610, 620):
+        pg.evaluate(f"__game.teleport({start})")
+        blocked += pg.evaluate("""(() => { const h = __game.house, lane = h.side > 0 ? 2 : 0, D = h.distance;
+            return __game.obstacles.filter(o => o.train && o.lane === lane && -o.zMin > D - 85 && -o.zMax < D + 15).length; })()""")
+    check('no trains hide the house from the runner', blocked == 0, blocked)
     pg.evaluate('__game.invincible = false')
+
+    # 7c. pause
+    pg.evaluate("__game.start()"); time.sleep(0.4)
+    pg.keyboard.press('KeyP'); z0 = pg.evaluate('__game.G.pz'); time.sleep(0.6)
+    st = pg.evaluate('[__game.G.state, __game.G.pz, document.getElementById("paused").classList.contains("hidden")]')
+    check('P pauses: runner stops and pause screen shows', st[0] == 'paused' and abs(st[1] - z0) < 0.01 and not st[2], st)
+    pg.click('#resume-btn', force=True); time.sleep(0.4)
+    st = pg.evaluate('[__game.G.state, __game.G.pz]')
+    check('resume button continues the run', st[0] == 'playing' and st[1] < z0 - 1, st)
+    pg.click('#pause-btn', force=True); time.sleep(0.2)
+    check('pause button pauses', pg.evaluate('__game.G.state') == 'paused')
+    pg.click('#quit-btn', force=True); time.sleep(0.2)
+    check('main menu button returns to the menu', pg.evaluate('__game.G.state') == 'menu' and pg.evaluate('!document.getElementById("menu").classList.contains("hidden")'))
 
     # 8. long run across every season with a simple autopilot; watch for leaks
     pg.evaluate("__game.invincible = true; __game.start()")
