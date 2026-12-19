@@ -11,12 +11,14 @@ modules=[
  ('character','src/character.js',{'three':'three'}),
  ('props','src/props.js',{'three':'three','three/addons/utils/BufferGeometryUtils.js':'geometry'}),
  ('world','src/world.js',{'three':'three','./props.js':'props'}),
- ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./world.js':'world','./props.js':'props'}),
+ ('cruz','src/cruz.js',{'three':'three','./character.js':'character'}),
+ ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./world.js':'world','./props.js':'props','./cruz.js':'cruz'}),
 ]
 data=[]
 for name,path,deps in modules:
  data.append([name,base64.b64encode((root/path).read_bytes()).decode(),deps])
-model=base64.b64encode((root/'assets/player.glb').read_bytes()).decode()
+models={'L':base64.b64encode((root/'assets/player.glb').read_bytes()).decode()}
+if (root/'assets/cruz.glb').exists(): models['Cruz']=base64.b64encode((root/'assets/cruz.glb').read_bytes()).decode()
 source=(root/'index.html').read_text()
 license_text=(root/'LICENSE').read_text()+'\n\n'+(root/'vendor/three/LICENSE').read_text()
 source=source.replace('</head>', '<!--\n'+license_text.replace('--','- -')+'\n-->\n</head>', 1)
@@ -30,8 +32,9 @@ source=source[:source.index('  <script type="module">')]+"""<script>
  window.addEventListener('unhandledrejection',e=>report(e.reason));
  try {
   const from64 = value => Uint8Array.from(atob(value), c=>c.charCodeAt(0));
-  const model64 = """+json.dumps(model)+""";
-  globalThis.__runnerPrivateModelURL = URL.createObjectURL(new Blob([from64(model64)], {type:'model/gltf-binary'}));
+  const models64 = """+json.dumps(models)+""";
+  globalThis.__runnerPrivateModels = Object.fromEntries(Object.entries(models64).map(([k,v]) => [k, URL.createObjectURL(new Blob([from64(v)], {type:'model/gltf-binary'}))]));
+  globalThis.__runnerPrivateModelURL = globalThis.__runnerPrivateModels.L;
   const modules = """+json.dumps(data,separators=(',',':'))+""";
   const urls = {};
   for(const [name,b64,deps] of modules) {

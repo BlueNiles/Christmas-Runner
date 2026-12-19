@@ -17,6 +17,10 @@ with sync_playwright() as p:
     pg.on('pageerror', lambda e: errors.append(str(e)))
     pg.goto(URL)
     pg.wait_for_function("window.__game && window.__game.model.status === 'ready'", timeout=60000)
+    CHAR = os.environ.get('GAME_CHARACTER', 'L')
+    pg.evaluate(f"__game.pick('{CHAR}')")
+    pg.wait_for_function(f"__game.model.character === '{CHAR}' && __game.model.status === 'ready'", timeout=60000)
+    print('character', CHAR, pg.evaluate('__game.model'), flush=True)
 
     def fresh():
         pg.evaluate("__game.invincible = false; __game.start()")
@@ -52,8 +56,8 @@ with sync_playwright() as p:
             while (performance.now() - t0 < 1500) { await new Promise(r => requestAnimationFrame(r));
               const m = __game.measureHeight(); n++; if (__game.G.py < 0.01) lo = Math.min(lo, m.bottom);
               if (__game.model.clip === 'RunnerSlide' && __game.model.time > 0.3 && __game.model.time < 0.5) hold = Math.max(hold, m.height); }
-            return {lowestFoot: lo, holdHeight: hold, frames: n}; }""", pre)
-        check(f'slide ({label}) keeps feet on the ground and stays under signs', res['lowestFoot'] > -0.05 and 0.8 < res['holdHeight'] < 1.25, res)
+            return {lowestFoot: lo, holdHeight: hold, frames: n, state: __game.G.state}; }""", pre)
+        check(f'slide ({label}) keeps feet on the ground and stays under signs', -0.05 < res['lowestFoot'] < 0.15 and 0.8 < res['holdHeight'] < 1.25, res)
 
     # 3. train: head-on crash; side bump stumbles and bounces back
     fresh(); pg.evaluate("__game.testSpawn('train', __game.G.lane, 6)")
@@ -78,9 +82,9 @@ with sync_playwright() as p:
     check('keyboard lane change is applied synchronously and moves within 1 frame', res['laneNow'] == 2 and res['frames'] <= 1, res)
 
     # 6. collectibles are picked up
-    fresh(); c0 = pg.evaluate('__game.G.coins'); pg.evaluate("__game.invincible = true; __game.teleport(31)")
-    pg.wait_for_function(f"__game.G.coins > {c0} || __game.G.pz < -260", timeout=60000)
-    check('candy collected while running', pg.evaluate(f'__game.G.coins > {c0}'))
+    fresh(); c0 = pg.evaluate('__game.G.coins'); pg.evaluate("__game.testCandy(__game.G.lane, 8)")
+    pg.wait_for_function(f"__game.G.coins >= {c0} + 5 || __game.G.pz < -80", timeout=60000)
+    check('candy collected while running', pg.evaluate(f'__game.G.coins >= {c0} + 5'), pg.evaluate('__game.G.coins'))
     pg.evaluate('__game.invincible = false')
 
     # 7. season states

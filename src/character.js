@@ -186,16 +186,22 @@ export function createSlideClip(model, duration, base) {
   const crouchSpec = { ...LAND_POSE, hipsDrop: 0.26 };
   const crouch = samplePose(model, crouchSpec, base);
   // grounded halfway pose so the feet never dip through the floor mid-transition
-  const mid = samplePose(model, blendSpecs(crouchSpec, SLIDE_POSE, 0.5), base);
+  const q1 = samplePose(model, blendSpecs(crouchSpec, SLIDE_POSE, 0.3), base);
+  const mid = samplePose(model, blendSpecs(crouchSpec, SLIDE_POSE, 0.55), base);
+  const q3 = samplePose(model, blendSpecs(crouchSpec, SLIDE_POSE, 0.8), base);
   const up = worldYOffset(model, 0.012), down = up.map((v) => -v);
-  const d = duration;
+  const d = duration, a = 0.13, r = 0.17;
   const clip = clipFromPoses('RunnerSlide', [
     { t: 0, pose: crouch },
-    { t: 0.065, pose: mid },
-    { t: 0.13, pose: slide, offset: down },
+    { t: a * 0.3, pose: q1 },
+    { t: a * 0.55, pose: mid },
+    { t: a * 0.8, pose: q3 },
+    { t: a, pose: slide, offset: down },
     { t: d * 0.45, pose: slide, offset: up },
-    { t: d - 0.17, pose: slide },
-    { t: d - 0.085, pose: mid },
+    { t: d - r, pose: slide },
+    { t: d - r * 0.8, pose: q3 },
+    { t: d - r * 0.55, pose: mid },
+    { t: d - r * 0.3, pose: q1 },
     { t: d, pose: crouch },
   ]);
   return { clip, height: slide.height };

@@ -104,3 +104,12 @@ Upstream: https://github.com/AmineDehane/subway-surfers (commit 50c8933bc448f49c
 - `tests/browser_smoke.py`: desktop keyboard and emulated iPhone touch swipes, slide height, overhead gate, season states.
 - `tests/gameplay_test.py`: every collision rule, slide grounding, ramps, side bumps, input response, candy pickup, and a long autopilot run through all seasons with GPU/heap leak checks. `LONG_RUN_SECONDS` sets its length.
 - Offline tooling used: gltf-transform (MIT) to optimise the GLB; it is not shipped with the game.
+
+## Holiday Rush version 4: Cruz
+
+- **Character picker** on the menu: L or Cruz (remembered between visits).
+- **Cruz** was made in Meshy the same way as L (image-to-3D, Private license, A-pose, 30k quad remesh, auto-rig, Idle / Running / Jump_with_Arms_Open). His source photo is not stored in this repository.
+- `tools/build_cruz.mjs` turns the four Meshy downloads into `assets/cruz.glb`: merges the clips, renames bones to the names L uses, locks every head/face vertex to the Head bone (fixes the "soggy" face when he jumps), slims his lower cheeks by 9%, and shrinks textures to 1024 px (2.9 MB).
+- `src/cruz.js`: his watch (modelled by Meshy on his left wrist) is repainted in red-and-blue Spidey colours, with no logo or character art; his open plaid shirt flutters in the wind on the GPU, more the faster he runs and more in the air. Jeans, tee and skin are excluded.
+- Both runners: slide transitions use extra grounded in-between poses, a light foot lock stops animation blends from sinking feet or hands into the ground, and the jump's hip cap now uses each character's own standing height.
+- Tests run for either runner: `GAME_CHARACTER=Cruz python tests/gameplay_test.py`.

@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createSlideClip, createLandClip, skinnedBounds } from './character.js';
 import { World, SEASON, seasonAt, seasonName } from './world.js';
 import * as P from './props.js';
+import { addWatch, addShirtFlutter, updateShirtFlutter, cruzRegions } from './cruz.js';
 
 // =====================================================================
 // CONFIG – tweak the feel of the game here
@@ -12,6 +13,11 @@ const CONFIG = {
   // the built-in runner. Clips whose names contain "run"/"walk", "jump" and
   // "roll"/"slide" are picked up automatically. Set to '' to always use the built-in runner.
   playerModel: globalThis.__runnerPrivateModelURL || 'assets/player.glb',
+  // Selectable characters (private family assets). The standalone preview injects blob URLs.
+  characters: {
+    L: { name: 'L', url: globalThis.__runnerPrivateModels?.L || globalThis.__runnerPrivateModelURL || 'assets/player.glb' },
+    Cruz: { name: 'Cruz', url: globalThis.__runnerPrivateModels?.Cruz || 'assets/cruz.glb' },
+  },
   playerModelHeight: 1.75,        // model is auto-scaled to this height (metres)
   playerModelRotationY: Math.PI, // most generated models face +Z; the runner runs toward -Z
 
@@ -285,27 +291,46 @@ const playButton = document.getElementById('play-btn');
 const loadLabel = document.getElementById('loading');
 if (CONFIG.playerModel) playButton.disabled = true;
 function finishModelLoad(status) {
-  modelStatus = status;
+  modelStatus = status === 'fallback' && glb ? 'ready' : status;
   playButton.disabled = false;
   loadLabel.textContent = status === 'ready' ? '' : 'Character unavailable — using the default runner.';
 }
-function inPlaceJump(clip) {
-  // L's source clip contains two leaps and forward travel. Use the main leap only.
+function inPlaceJump(clip, restHips) {
+  // The source clip contains two leaps and forward travel. Use the main leap only, in place.
+  // The hip height is capped at the character's own standing height (L: 0.59, Cruz: ~0.95 in
+  // their skeleton units) so the game's physics alone decides how high he goes.
   const jump = THREE.AnimationUtils.subclip(clip, 'RunnerJump', 33, 82, 30);
+  const [rx, ry, rz] = restHips || [0, 0.59, 0];
   for (const track of jump.tracks) {
     if (!/Hips.position$/.test(track.name)) continue;
     for (let i = 0; i < track.values.length; i += 3) {
-      track.values[i] = 0;
-      track.values[i + 1] = Math.min(0.58, track.values[i + 1]);
-      track.values[i + 2] = 0;
+      track.values[i] = rx;
+      track.values[i + 1] = Math.min(ry * 0.982, track.values[i + 1]);
+      track.values[i + 2] = rz;
     }
   }
   return jump;
 }
-if (CONFIG.playerModel) {
+const characterCache = new Map(); // id -> prepared glb record
+let characterId = (() => { try { return localStorage.getItem('holidayRushCharacter') || 'L'; } catch { return 'L'; } })();
+if (!CONFIG.characters[characterId]) characterId = 'L';
+function useCharacter(rec) {
+  if (glb && glb !== rec) glb.pivot.visible = false;
+  glb = rec;
+  if (rec) { rec.pivot.visible = true; runner.body.visible = false; }
+}
+function loadCharacter(id) {
+  characterId = id;
+  try { localStorage.setItem('holidayRushCharacter', id); } catch { /* private mode */ }
+  document.querySelectorAll('[data-character]').forEach((b) => b.classList.toggle('selected', b.dataset.character === id));
+  if (characterCache.has(id)) { useCharacter(characterCache.get(id)); playGlbAction(G.state === 'menu' ? 'idle' : 'run'); finishModelLoad('ready'); return; }
+  modelStatus = 'loading';
+  playButton.disabled = true;
+  const label = CONFIG.characters[id].name;
   new GLTFLoader().load(
-    CONFIG.playerModel,
+    CONFIG.characters[id].url,
     (gltf) => {
+      if (characterId !== id) return; // another character was picked meanwhile
       try {
       const model = gltf.scene;
       model.traverse((o) => {
@@ -325,7 +350,6 @@ if (CONFIG.playerModel) {
       pivot.add(inner);
       inner.rotation.y = CONFIG.playerModelRotationY;
       runner.root.add(pivot);
-      runner.body.visible = false;
 
       const mixer = new THREE.AnimationMixer(model);
       const clips = gltf.animations || [];
@@ -338,7 +362,9 @@ if (CONFIG.playerModel) {
       if (runClip) actions.run = mixer.clipAction(runClip);
       if (idleClip) actions.idle = mixer.clipAction(idleClip);
       if (jumpClip) {
-        actions.jump = mixer.clipAction(inPlaceJump(jumpClip));
+        let hipsBone = null;
+        model.traverse((o) => { if (!hipsBone && o.isBone && /Hips$/.test(o.name)) hipsBone = o; });
+        actions.jump = mixer.clipAction(inPlaceJump(jumpClip, hipsBone?.position.toArray()));
         actions.jump.setLoop(THREE.LoopOnce, 1);
         actions.jump.clampWhenFinished = true;
         actions.jump.setEffectiveTimeScale(actions.jump.getClip().duration / (2 * CONFIG.jumpVelocity / CONFIG.gravity));
@@ -358,19 +384,64 @@ if (CONFIG.playerModel) {
       }
       const initial = actions.idle || actions.run;
       initial?.play();
-      glb = { pivot, model, mixer, actions, current: initial || null };
+      // Foot lock: remember the four foot/toe bones and how far the soles sit below them,
+      // so blends between animations can never push a foot through the ground.
+      // Sample ~600 surface points on the parts that can touch the ground (feet, hands, hips)
+      // and track their skinned height each frame.
+      const feet = [];
+      model.traverse((o) => {
+        if (!o.isSkinnedMesh) return;
+        const bones = o.skeleton.bones, si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
+        const touchy = new Set(bones.map((b, i) => (/(Foot|ToeBase|Toe_End|Hand|Hips)/.test(b.name) ? i : -1)).filter((i) => i >= 0));
+        const cand = [];
+        for (let i = 0; i < si.count; i++) {
+          let best = 0, bi = -1;
+          for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k); if (w > best) { best = w; bi = si.getComponent(i, k); } }
+          if (touchy.has(bi)) cand.push(i);
+        }
+        const step = Math.max(1, Math.floor(cand.length / 600));
+        for (let k = 0; k < cand.length; k += step) feet.push([o, cand[k]]);
+      });
+      const footMinY = () => {
+        let m = Infinity;
+        for (const [mesh, i] of feet) { mesh.getVertexPosition(i, _footV); _footV.applyMatrix4(mesh.matrixWorld); if (_footV.y < m) m = _footV.y; }
+        return m;
+      };
+      const sole = 0;
+      const rec = { id, pivot, model, mixer, actions, current: initial || null, feet, sole, footMinY };
+      characterCache.set(id, rec);
+      characterExtras(id, rec);
+      useCharacter(rec);
       finishModelLoad('ready');
       console.info('[runner] Loaded model with clips:', clips.map((cl) => cl.name));
       } catch (error) {
         console.error('Runner model setup failed:', error);
-        runner.body.visible = true;
+        if (!glb) runner.body.visible = true;
         finishModelLoad('fallback');
       }
     },
-    (event) => { if (modelStatus === 'loading' && event.lengthComputable && event.total) loadLabel.textContent = 'Loading L… ' + Math.round(event.loaded / event.total * 100) + '%'; },
-    (error) => { console.error('Runner model load failed:', error); finishModelLoad('fallback'); }
+    (event) => { if (modelStatus === 'loading' && event.lengthComputable && event.total) loadLabel.textContent = `Loading ${label}… ` + Math.round(event.loaded / event.total * 100) + '%'; },
+    (error) => { console.error('Runner model load failed:', error); if (!glb) runner.body.visible = true; finishModelLoad('fallback'); }
   );
 }
+// Per-character touches (Cruz's watch and shirt); filled in by characterExtras below.
+function characterExtras(id, rec) {
+  const extra = CHARACTER_EXTRAS[id];
+  if (extra) extra(rec);
+}
+const CHARACTER_EXTRAS = {
+  Cruz(rec) {
+    rec.watch = addWatch(rec.model);
+    rec.flutter = addShirtFlutter(rec.model, cruzRegions(rec.model));
+    console.info('[runner] Cruz extras: watch triangles', rec.watch?.painted, 'flutter vertices', rec.flutter.flutterVerts);
+  },
+};
+document.querySelectorAll('[data-character]').forEach((b) => b.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (b.dataset.character !== characterId || modelStatus !== 'loading') loadCharacter(b.dataset.character);
+}));
+if (CONFIG.playerModel) loadCharacter(characterId);
+
 
 // Cross-fade times (seconds) tuned per transition so every change reads as one motion.
 const FADES = { roll: 0.09, jump: 0.08, land: 0.06, run: 0.14, idle: 0.3 };
@@ -469,6 +540,7 @@ const G = {
   overAt: 0,
 };
 let testInvincible = false; // automated tests only
+let testCamera = null;
 const obstacles = [];
 const coins = [];
 ui.best.textContent = `BEST ${G.best}`;
@@ -797,6 +869,7 @@ ui.over.addEventListener('click', () => {
 // Update
 // =====================================================================
 const tmpLook = new THREE.Vector3();
+const _footV = new THREE.Vector3();
 
 function updatePlaying(dt) {
   G.speed = Math.min(CONFIG.maxSpeed, G.speed + CONFIG.acceleration * dt);
@@ -945,6 +1018,24 @@ function animateRunner(dt, t) {
     if (glb.actions.run) glb.actions.run.timeScale = G.state === 'menu' ? 0.4 : Math.min(2, G.speed / CONFIG.startSpeed);
     glb.pivot.scale.set(1,1,1);
     glb.mixer.update(dt);
+    // foot lock (grounded only): lift him if a blend would sink a foot below the ground
+    let lift = 0;
+    if (glb.feet.length && G.grounded && G.state !== 'crashed' && G.state !== 'over') {
+      glb.pivot.position.y = 0;
+      glb.model.updateWorldMatrix(true, true);
+      glb.model.traverse((o) => { if (o.isSkinnedMesh) o.skeleton.update(); });
+      const lowest = glb.footMinY() + glb.sole - G.py;
+      if (lowest < -0.01) lift = Math.min(0.12, -lowest - 0.01); // real blend dips are under ~10 cm
+    }
+    glb.lift = (glb.lift ?? 0) + (lift - (glb.lift ?? 0)) * (lift > (glb.lift ?? 0) ? 1 : damp(30, dt));
+    glb.pivot.position.y = glb.lift;
+    if (glb.flutter) {
+      // shirt catches more wind the faster he runs, flares in the air, settles when idle
+      const running = G.state === 'playing' ? 0.45 + 0.55 * (G.speed - CONFIG.startSpeed) / (CONFIG.maxSpeed - CONFIG.startSpeed) : 0.12;
+      const target = running + (G.grounded ? 0 : 0.35) + (rolling ? 0.25 : 0);
+      glb.windNow = (glb.windNow ?? 0) + (target - (glb.windNow ?? 0)) * damp(4, dt);
+      updateShirtFlutter(glb.flutter, glb.model, { time: t, wind: glb.windNow });
+    }
   }
 }
 
@@ -960,6 +1051,10 @@ function updateCamera(dt, t) {
     camera.position.y += (Math.random() - 0.5) * G.shake;
   }
   tmpLook.set(G.px * 0.85, 1.4 + G.py * 0.5, G.pz - 8);
+  if (testCamera) { // close-up camera for automated visual checks only
+    camera.position.set(G.px + testCamera[0], G.py + testCamera[1], G.pz + testCamera[2]);
+    tmpLook.set(G.px + testCamera[3], G.py + testCamera[4], G.pz + testCamera[5]);
+  }
   camera.lookAt(tmpLook);
   const portraitBoost = camera.aspect < 1 ? (1 - camera.aspect) * 30 : 0; // wider view on phones
   const fov = 62 + portraitBoost + (G.speed - CONFIG.startSpeed) * 0.35;
@@ -1025,12 +1120,22 @@ requestAnimationFrame(frame);
 
 // Small debug handle (handy for testing in the console)
 window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFIG,
-  get model() { return {status: modelStatus, clip: glb?.current?.getClip().name, actions: Object.keys(glb?.actions || {}), scale: glb?.pivot.scale.y, time: glb?.current?.time}; },
+  get model() { return {character: characterId, watch: !!glb?.watch, flutterVerts: glb?.flutter?.flutterVerts ?? 0, wind: glb?.windNow ?? 0, status: modelStatus, clip: glb?.current?.getClip().name, actions: Object.keys(glb?.actions || {}), scale: glb?.pivot.scale.y, time: glb?.current?.time}; },
   get season(){return {name:currentSeason,mix:seasonMix}}, get performance(){return {ratio:renderRatio,frameMs:renderAvg,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,programs:renderer.info.programs?.length,freeCandy:COIN_CAP-coinSlots.candy.length,freeCanes:COIN_CAP-coinSlots.cane.length,pooled:[...pools.values()].reduce((a,l)=>a+l.length,0)}},
+  testCandy(lane, dz) { for (let i = 0; i < 5; i++) addCoin(laneX(lane), 1.0, G.pz - dz - i * 2.2); return coins.length; },
   testSpawn(type, lane, dz){ return spawnObstacle(type, lane, G.pz - dz).type; }, get testTime(){ return performance.now(); },
   // Deterministic integration test hooks; no external service or network access.
   measureHeight(){ if(!glb) return null; const b=skinnedBounds(glb.model); return {height:b.max.y-b.min.y, bottom:b.min.y-G.py}; },
   set invincible(v) { testInvincible = !!v; },
+  pick(id) { loadCharacter(id); },
+  set testCamera(v) { testCamera = v; },
+  get debugModel() { return glb?.model; },
+  get lift() { return glb?.lift; },
+  rayUV(nx, ny) { camera.updateMatrixWorld(); glb.model.updateMatrixWorld(true); glb.model.traverse((o) => { if (o.isSkinnedMesh) { o.skeleton.update(); o.computeBoundingSphere(); o.computeBoundingBox(); } }); const rc = new THREE.Raycaster(); rc.setFromCamera(new THREE.Vector2(nx, ny), camera); const hits = rc.intersectObject(glb.model, true).filter((h) => h.object.isSkinnedMesh);
+    if (!hits.length) return null; const h = hits[0]; const c = h.object.material.map.image; const g = c.getContext('2d'); const U = h.uv.x * c.width, V = (h.object.material.map.flipY ? 1 - h.uv.y : h.uv.y) * c.height;
+    g.fillStyle = '#ff00ff'; g.beginPath(); g.arc(U, V, 10, 0, 7); g.fill(); h.object.material.map.needsUpdate = true; return { uv: h.uv.toArray(), face: h.face?.a, point: h.point.toArray() }; },
+  texInfo() { const out = []; glb?.model.traverse((o) => { if (o.isMesh) out.push({ name: o.name, canvas: !!o.material.map?.isCanvasTexture, off: o.material.map?.offset.toArray(), rep: o.material.map?.repeat.toArray(), uvNorm: o.geometry.attributes.uv?.normalized, uvType: o.geometry.attributes.uv?.array.constructor.name }); }); return out; },
+  watchInfo() { if (!glb?.watch) return null; const b = glb.model.getObjectByName(glb.watch.side + 'Hand'); const p = b.getWorldPosition(new THREE.Vector3()); return { pos: [p.x - G.px, p.y - G.py, p.z - G.pz], painted: glb.watch.painted, side: glb.watch.side }; },
   // Jump straight to a distance (tests/preview only): clears the track ahead and rebuilds tiles.
   teleport(d, clear = false) {
     for (const o of obstacles) release(o.poolKind, o.mesh);
