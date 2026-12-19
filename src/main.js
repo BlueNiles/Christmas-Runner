@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createSlideClip, createLandClip, skinnedBounds } from './character.js';
 
 // =====================================================================
 // CONFIG – tweak the feel of the game here
@@ -36,7 +37,7 @@ const DESPAWN_BEHIND = 20;
 const PLAYER_HALF_W = 0.32;
 const PLAYER_HALF_D = 0.3;
 const STAND_H = 1.75;
-const ROLL_H = 0.9;
+const ROLL_H = 1.1; // L's slide pose is ~1.15 m tall; overhead signs start at 1.35 m
 const TOP_SNAP = 0.45; // how far below a train roof you can be and still land on it
 
 const laneX = (l) => (l - 1) * LANE_W;
@@ -507,61 +508,6 @@ function inPlaceJump(clip) {
   }
   return jump;
 }
-// A real rigged slide: lower pelvis, extend one leg forward, bend the other,
-// lean back and brace the arms. All bone lengths and character scale are retained.
-function createSlideClip(model) {
-  const bones=[];model.traverse(o=>{if(o.isBone)bones.push(o);});
-  const joint=(suffix)=>bones.find(b=>b.name.replace(/[^a-zA-Z0-9]/g,'').endsWith(suffix));
-  const hips=joint('Hips');
-  if(!hips || !joint('LeftUpLeg') || !joint('RightUpLeg'))return null;
-  const original=bones.map(b=>({b,p:b.position.clone(),q:b.quaternion.clone()}));
-  model.updateWorldMatrix(true,true);
-  const qModel=model.getWorldQuaternion(new THREE.Quaternion());
-  function aim(name,childName,x,y,z){
-    const b=joint(name), child=joint(childName); if(!b||!child)return;
-    b.updateWorldMatrix(true,true);
-    const from=child.getWorldPosition(new THREE.Vector3()).sub(b.getWorldPosition(new THREE.Vector3())).normalize();
-    const to=new THREE.Vector3(x,y,z).normalize().applyQuaternion(qModel);
-    const delta=new THREE.Quaternion().setFromUnitVectors(from,to);
-    const world=delta.multiply(b.getWorldQuaternion(new THREE.Quaternion()));
-    const parent=b.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
-    b.quaternion.copy(parent.multiply(world)); b.updateWorldMatrix(true,true);
-  }
-  // Hips have a normal bind rotation; only translation is lowered. Upper-body
-  // leans backward, with gaze kept upright and arms free of the ground.
-  hips.position.y-=.36;
-  aim('Spine','Spine1',0,.38,-.93);
-  aim('Spine1','Spine2',0,.48,-.88);
-  aim('Spine2','Neck',0,.62,-.78);
-  aim('Neck','Head',0,.82,-.57);
-  aim('Head','HeadTopEnd',0,.87,-.49);
-  aim('LeftUpLeg','LeftLeg',.10,-.12,1);
-  aim('LeftLeg','LeftFoot',.04,-.18,1);
-  aim('LeftFoot','LeftToeBase',0,.02,1);
-  aim('RightUpLeg','RightLeg',-.10,.65,.76);
-  aim('RightLeg','RightFoot',-.05,-.78,.62);
-  aim('RightFoot','RightToeBase',0,.03,1);
-  aim('LeftArm','LeftForeArm',.22,-.55,.83);
-  aim('LeftForeArm','LeftHand',.03,.35,.94);
-  aim('RightArm','RightForeArm',-.32,-.45,.84);
-  aim('RightForeArm','RightHand',-.05,.30,.95);
-  model.updateWorldMatrix(true,true);
-  let bounds=new THREE.Box3().setFromObject(model,true);
-  const scaleY=hips.parent.getWorldScale(new THREE.Vector3()).y || 1;
-  hips.position.y+=(.035-bounds.min.y)/scaleY;
-  model.updateWorldMatrix(true,true);
-  bounds=new THREE.Box3().setFromObject(model,true);
-  const tracks=[];
-  for(const b of bones){
-    const p=b.position.toArray(),q=b.quaternion.toArray();
-    tracks.push(new THREE.VectorKeyframeTrack(b.name+'.position',[0,CONFIG.rollDuration],[...p,...p]));
-    tracks.push(new THREE.QuaternionKeyframeTrack(b.name+'.quaternion',[0,CONFIG.rollDuration],[...q,...q]));
-  }
-  const height=bounds.max.y-bounds.min.y;
-  for(const {b,p,q} of original){b.position.copy(p);b.quaternion.copy(q);}
-  model.updateWorldMatrix(true,true);
-  return {clip:new THREE.AnimationClip('RunnerSlide',CONFIG.rollDuration,tracks),height};
-}
 if (CONFIG.playerModel) {
   new GLTFLoader().load(
     CONFIG.playerModel,
@@ -605,15 +551,22 @@ if (CONFIG.playerModel) {
         actions.jump.clampWhenFinished = true;
         actions.jump.setEffectiveTimeScale(actions.jump.getClip().duration / (2 * CONFIG.jumpVelocity / CONFIG.gravity));
       }
-      const slide = rollClip ? {clip:rollClip,height:ROLL_H} : createSlideClip(model);
+      const base = runClip ? { clip: runClip, time: Math.min(0.15, runClip.duration / 2) } : null;
+      const slide = rollClip ? { clip: rollClip, height: ROLL_H } : createSlideClip(model, CONFIG.rollDuration, base);
       if (slide) {
         actions.roll = mixer.clipAction(slide.clip);
-        actions.roll.setLoop(THREE.LoopOnce,1);
-        actions.roll.clampWhenFinished=true;
+        actions.roll.setLoop(THREE.LoopOnce, 1);
+        actions.roll.clampWhenFinished = true;
+      }
+      const land = createLandClip(model, base);
+      if (land) {
+        actions.land = mixer.clipAction(land.clip);
+        actions.land.setLoop(THREE.LoopOnce, 1);
+        actions.land.clampWhenFinished = true;
       }
       const initial = actions.idle || actions.run;
       initial?.play();
-      glb = { pivot, mixer, actions, current: initial || null, slideHeight: slide?.height };
+      glb = { pivot, model, mixer, actions, current: initial || null };
       finishModelLoad('ready');
       console.info('[runner] Loaded model with clips:', clips.map((cl) => cl.name));
       } catch (error) {
@@ -627,12 +580,17 @@ if (CONFIG.playerModel) {
   );
 }
 
+// Cross-fade times (seconds) tuned per transition so every change reads as one motion.
+const FADES = { roll: 0.09, jump: 0.08, land: 0.06, run: 0.14, idle: 0.3 };
+let glbWant = '';
 function playGlbAction(name) {
   if (!glb) return;
   const next = glb.actions[name] || glb.actions.run;
   if (!next || next === glb.current) return;
-  const fade=name==='roll'?.055:.10;
-  next.reset().fadeIn(fade).play();
+  let fade = FADES[name] ?? 0.12;
+  if (glbWant === 'roll' && name === 'run') fade = 0.16; // rise out of the slide
+  glbWant = name;
+  next.reset().setEffectiveWeight(1).fadeIn(fade).play();
   if (glb.current) glb.current.fadeOut(fade);
   glb.current = next;
 }
@@ -703,6 +661,8 @@ const G = {
   speed: CONFIG.startSpeed,
   grounded: true,
   rollTimer: 0,
+  landTimer: 0,
+  lean: 0,
   stumbleTimer: 0,
   crashTimer: 0,
   shake: 0,
@@ -725,7 +685,7 @@ function resetGame() {
   coins.length = 0;
   Object.assign(G, {
     px: 0, py: 0, pz: 0, vy: 0, lane: 1, prevLane: 1,
-    speed: CONFIG.startSpeed, grounded: true, rollTimer: 0, stumbleTimer: 0,
+    speed: CONFIG.startSpeed, grounded: true, rollTimer: 0, landTimer: 0, lean: 0, stumbleTimer: 0,
     crashTimer: 0, shake: 0, phase: 0, coins: 0, score: 0, nextRowZ: -45,
     laneEnd: [Infinity, Infinity, Infinity],
   });
@@ -971,7 +931,10 @@ function jump() {
 function roll() {
   if (G.state !== 'playing') return;
   if (!G.grounded) G.vy = -28; // fast drop, roll on landing
+  // Already sliding: extend the hold instead of restarting the drop-in.
+  if (G.rollTimer > 0 && glb?.current === glb.actions.roll) glb.current.time = Math.min(glb.current.time, 0.12);
   G.rollTimer = CONFIG.rollDuration;
+  G.landTimer = 0;
   beep(300, 0.12, 'triangle', 0.04, 0.5);
 }
 
@@ -1022,6 +985,7 @@ function updatePlaying(dt) {
   G.pz -= G.speed * dt;
   G.px += (laneX(G.lane) - G.px) * damp(16, dt);
   G.rollTimer = Math.max(0, G.rollTimer - dt);
+  G.landTimer = Math.max(0, G.landTimer - dt);
   G.stumbleTimer = Math.max(0, G.stumbleTimer - dt);
 
   // moving trains
@@ -1041,6 +1005,7 @@ function updatePlaying(dt) {
     G.vy -= CONFIG.gravity * dt;
     G.py += G.vy * dt;
     if (G.py <= g) {
+      if (!G.grounded && G.vy < -6 && G.rollTimer <= 0) G.landTimer = 0.2;
       G.py = g;
       G.vy = 0;
       G.grounded = true;
@@ -1112,6 +1077,7 @@ function recycle() {
 function animateRunner(dt, t) {
   const r = runner;
   r.root.position.set(G.px, G.py, G.pz);
+  if (G.state === 'menu') r.root.rotation.y = 0;
   contactShadow.position.set(G.px,groundAt(G.px,G.pz,G.py)+.025,G.pz);
   contactShadow.material.opacity=G.grounded?.24:.12;
   const rolling = G.rollTimer > 0;
@@ -1123,7 +1089,11 @@ function animateRunner(dt, t) {
     return;
   }
 
-  r.root.rotation.z = clamp((G.px - laneX(G.lane)) * 0.12, -0.35, 0.35);
+  // Lean into lane changes and turn slightly toward the new lane.
+  const lag = laneX(G.lane) - G.px;
+  G.lean += (clamp(lag * 0.16, -0.3, 0.3) - G.lean) * damp(14, dt);
+  r.root.rotation.z = -G.lean * (rolling ? 0.4 : 1);
+  r.root.rotation.y = -G.lean * 0.7;
   if (G.state === 'menu') {
     // idle bounce on the menu screen
     G.phase += dt * 3;
@@ -1154,9 +1124,9 @@ function animateRunner(dt, t) {
 
   // GLB character
   if (glb) {
-    const want = G.state === 'menu' ? 'idle' : rolling ? 'roll' : !G.grounded ? 'jump' : 'run';
+    const want = G.state === 'menu' ? 'idle' : !G.grounded ? 'jump' : rolling ? 'roll' : G.landTimer > 0 ? 'land' : 'run';
     playGlbAction(want);
-    if (glb.actions.run) glb.actions.run.timeScale = G.state === 'menu' ? 0.4 : G.speed / CONFIG.startSpeed;
+    if (glb.actions.run) glb.actions.run.timeScale = G.state === 'menu' ? 0.4 : Math.min(2, G.speed / CONFIG.startSpeed);
     glb.pivot.scale.set(1,1,1);
     glb.mixer.update(dt);
   }
@@ -1231,9 +1201,10 @@ requestAnimationFrame(frame);
 
 // Small debug handle (handy for testing in the console)
 window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFIG,
-  get model() { return {status: modelStatus, clip: glb?.current?.getClip().name, actions: Object.keys(glb?.actions || {}), scale: glb?.pivot.scale.y, time: glb?.current?.time, slideHeight:glb?.slideHeight}; },
+  get model() { return {status: modelStatus, clip: glb?.current?.getClip().name, actions: Object.keys(glb?.actions || {}), scale: glb?.pivot.scale.y, time: glb?.current?.time}; },
   get season(){return {name:seasonName,mix:seasonMix}}, get performance(){return {ratio:renderRatio,frameMs:renderAvg,drawCalls:renderer.info.render.calls}},
   // Deterministic integration test hooks; no external service or network access.
+  measureHeight(){ if(!glb) return null; const b=skinnedBounds(glb.model); return {height:b.max.y-b.min.y, bottom:b.min.y-G.py}; },
   testSeason(distance){setSeason(distance,true);}, testHighGate(){spawnObstacle('high',G.lane,G.pz-5);}
 
 };

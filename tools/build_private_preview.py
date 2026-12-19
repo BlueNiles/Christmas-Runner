@@ -8,7 +8,8 @@ modules=[
  ('geometry','vendor/three/addons/utils/BufferGeometryUtils.js',{'three':'three'}),
  ('skeleton','vendor/three/addons/utils/SkeletonUtils.js',{'three':'three'}),
  ('loader','vendor/three/addons/loaders/GLTFLoader.js',{'three':'three','../utils/BufferGeometryUtils.js':'geometry','../utils/SkeletonUtils.js':'skeleton'}),
- ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader'}),
+ ('character','src/character.js',{'three':'three'}),
+ ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character'}),
 ]
 data=[]
 for name,path,deps in modules:

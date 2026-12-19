@@ -33,7 +33,10 @@ with sync_playwright() as p:
   else: page.keyboard.press('ArrowDown')
   page.wait_for_function("__game.G.rollTimer>0 && __game.model.clip==='RunnerSlide' && __game.model.scale===1")
   print('slide',page.evaluate('__game.model'),flush=True)
-  assert page.evaluate('__game.model.slideHeight < 1.30')
+  page.wait_for_timeout(250)
+  h=page.evaluate('__game.measureHeight()')
+  print('measured slide height',h,flush=True)
+  assert 0.8 < h['height'] < 1.25 and abs(h['bottom']) < 0.08, h
   page.wait_for_function('__game.G.grounded && __game.G.rollTimer===0')
   start=page.evaluate('(__game.testHighGate(), __game.G.pz)')
   if mobile: swipe(0,100)
