@@ -4,8 +4,10 @@
 // The database rules (firestore.rules) only accept sensible scores from the signed-in
 // device itself, and only ever raise a score.
 export const FIREBASE = {
-  apiKey: '',        // filled in from the Firebase project's web-app config
-  projectId: '',
+  // Firebase web keys are public identifiers (they ship inside every web app); what keeps the
+  // data safe is the database rules.
+  apiKey: 'AIzaSyDz_x2o9LyDkHntmDGspbC4nZk-yewkY8Q',
+  projectId: 'holiday-rush-8d942',
 };
 
 const LS = { auth: 'holidayRushAuth', name: 'holidayRushName', best: 'holidayRushBoardBest', pending: 'holidayRushPending' };
