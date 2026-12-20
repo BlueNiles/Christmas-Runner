@@ -583,6 +583,7 @@ const ui = {
   pauseBtn: document.getElementById('pause-btn'),
   paused: document.getElementById('paused'),
   card: document.getElementById('holiday-card'),
+  overTitle: document.querySelector('#over .title'),
 };
 
 function loadBest() {
@@ -644,7 +645,7 @@ function resetGame() {
   setSeason(0,true);
   landmark.reset(0);
   landmark.manual = false;
-  HR.phase = ''; HR.slot = -1; HR.ease = 0; chaser.stop();
+  HR.phase = ''; HR.slot = -1; HR.ease = 0; chaser.stop(); G.caught = false;
   runner.root.visible = true; contactShadow.visible = true;
   runner.root.rotation.set(0, 0, 0);
   runner.root.position.set(0, 0, 0);
@@ -681,8 +682,9 @@ function resumeGame() {
   ui.pauseBtn.textContent = 'II';
 }
 function quitToMenu() {
-  if (G.state !== 'paused') return;
+  if (G.state !== 'paused' && G.state !== 'over') return;
   ui.paused.classList.add('hidden');
+  ui.over.classList.add('hidden');
   ui.pauseBtn.classList.add('hidden');
   ui.pauseBtn.textContent = 'II';
   resetGame();
@@ -704,6 +706,7 @@ function gameOver() {
   ui.finalBest.textContent = G.best;
   ui.best.textContent = `BEST ${G.best}`;
   ui.newBest.classList.toggle('hidden', !isBest);
+  ui.overTitle.textContent = G.caught ? 'PERRO GOT YOU!' : 'RUN OVER!';
   missions.runEnd();
   renderOverMissions(document.getElementById('over-missions'), missions);
   ui.over.classList.remove('hidden');
@@ -729,14 +732,31 @@ function crash() {
 
 function stumble() {
   if (testInvincible) return;
+  const perroChasing = characterId !== 'Perro' && chaser.chasing(chaseClock);
   if (G.stumbleTimer > 0) {
-    crash();
+    // second bump: if Perro is on your heels he catches you
+    if (perroChasing) caught(); else crash();
     return;
   }
   G.stumbleTimer = 3.5;
   G.shake = 0.35;
   flash(0.3);
   beep(220, 0.2, 'triangle', 0.06, 0.6);
+  // Perro closes in if he's already chasing, or comes running up from behind
+  if (characterId !== 'Perro') {
+    if (perroChasing) chaser.closeIn(chaseClock);
+    else if (!chaser.active) chaser.start(chaseClock, { behind: { x: G.px, z: G.pz }, chase: 3.6, side: G.px >= 0 ? 1 : -1 });
+  }
+}
+function caught() {
+  if (G.state !== 'playing') return;
+  G.state = 'crashed';
+  G.caught = true;
+  G.crashTimer = 1.5;
+  G.shake = 0.5;
+  flash(0.4);
+  chaser.catchRunner(chaseClock, G.px, G.pz);
+  beep(180, 0.35, 'sawtooth', 0.06, 0.5);
 }
 
 // =====================================================================
@@ -1447,9 +1467,9 @@ function frame(timestamp) {
   const t = timer.getElapsed();
   if (G.state === 'paused') { renderer.render(scene, camera); requestAnimationFrame(frame); return; }
 
-  if (G.state === 'house' || G.state === 'playing') {
+  if (G.state === 'house' || G.state === 'playing' || (G.state === 'crashed' && G.caught)) {
     chaseClock += dt;
-    chaser.record(chaseClock, G.px, G.py, G.pz);
+    if (G.state !== 'crashed') chaser.record(chaseClock, G.px, G.py, G.pz);
     chaser.update(dt, chaseClock, G.speed, G.pz);
   }
   if (G.state === 'house') updateHouseRun(Math.min(dt, 0.05));
@@ -1483,6 +1503,8 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   openMissions() { openMissions(); }, missionsEvent(ev, data) { return missions.event(ev, data); }, closeMissions() { closeMissions(); },
   testSkateboard() { if (glb && !glb.board) glb.board = attachSkateboard(glb, glb.actions.run?.getClip()); return !!glb?.board; },
   set timeScale(v) { testTimeScale = v; },
+  testStumble() { stumble(); },
+  quitToMenu() { quitToMenu(); },
   get chaser() { return { ready: chaser.ready, active: chaser.active, visible: chaser.root.visible, pos: chaser.root.position.toArray(), trail: chaser.trail.length, phase: chaser.ret?.phase || (chaser.active ? 'chase' : ''), yaw: chaser.root.rotation.y }; },
   get houseRun() { return { phase: HR.phase, slot: HR.slot, next: HR.nextName, visible: runner.root.visible, x: G.px, z: G.pz, state: G.state }; },
   get model() { return {character: characterId, watch: !!glb?.watch, flutterVerts: glb?.flutter?.flutterVerts ?? 0, wind: glb?.windNow ?? 0, status: modelStatus, clip: glb?.current?.getClip().name, actions: Object.keys(glb?.actions || {}), scale: glb?.pivot.scale.y, time: glb?.current?.time}; },

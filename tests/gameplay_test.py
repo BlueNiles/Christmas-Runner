@@ -153,6 +153,18 @@ with sync_playwright() as p:
     pg.click('#quit-btn', force=True); time.sleep(0.2)
     check('main menu button returns to the menu', pg.evaluate('__game.G.state') == 'menu' and pg.evaluate('!document.getElementById("menu").classList.contains("hidden")'))
 
+    # 7e0. Perro: a stumble brings him running, a second one and he catches you
+    if CHAR != 'Perro':
+        pg.evaluate("__game.invincible = false; __game.start()"); time.sleep(0.3)
+        pg.evaluate("__game.teleport(60, true)"); time.sleep(0.3)
+        pg.evaluate("__game.testStumble()"); time.sleep(1.2)
+        c1 = pg.evaluate("[__game.chaser.phase, __game.chaser.visible, __game.chaser.pos[2] - __game.G.pz]")
+        check('a stumble brings Perro running up behind you', c1[0] == 'chase' and c1[1] and 0 < c1[2] < 4, c1)
+        pg.evaluate("__game.testStumble()")
+        pg.wait_for_function("__game.G.state === 'over'", timeout=30000)
+        check('second stumble while chased: Perro catches you', pg.evaluate("document.querySelector('#over .title').textContent") == 'PERRO GOT YOU!')
+        pg.evaluate("__game.quitToMenu()"); time.sleep(0.3)
+
     # 7e. missions screen from the menu
     pg.click('#missions-btn', force=True); time.sleep(0.3)
     ms = pg.evaluate("[!document.getElementById('missions').classList.contains('hidden'), document.querySelectorAll('#missions .m-daily .mission').length, document.querySelectorAll('#missions .m-holiday').length, __game.G.state]")

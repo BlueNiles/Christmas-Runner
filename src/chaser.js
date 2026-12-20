@@ -35,23 +35,50 @@ export class Chaser {
   }
 
   // Start recording the runner's path at the door; Perro comes out `wait` seconds later.
-  // door: { inside, exit } positions, side: +1 house on the right, -1 on the left
-  start(now, { wait = 0.7, chase = 6.5, door = null, side = 1 } = {}) {
+  // door: { inside, exit } positions, side: +1 house on the right, -1 on the left.
+  // behind: { x, z } start a chase from just behind the camera instead (after a stumble).
+  start(now, { wait = 0.7, chase = 6.5, door = null, side = 1, behind = null } = {}) {
     if (!this.ready) return false;
     this.active = true;
-    this.t0 = now + wait;
+    this.t0 = now + (behind ? 0 : wait);
     this.chase = chase;
     this.door = door;
     this.side = side;
     this.ret = null;
+    this.pounce = null;
+    this.gap = 1.6;
+    this.catchRate = behind ? 1.1 : 0.45;
     this.trailT0 = now;
     this.trail.length = 0;
+    if (behind) {
+      // he comes tearing up the track from behind the camera and catches up
+      this.trail.push({ t: now - 0.9, x: behind.x, y: 0, z: behind.z + 14 }, { t: now, x: behind.x, y: 0, z: behind.z });
+      this.trailT0 = now - 0.9;
+    }
     this.nextBark = this.t0 + 0.1;
     this.root.visible = false;
     return true;
   }
+  // is he right behind the runner, still chasing?
+  chasing(now) { return this.active && !this.ret && !this.pounce && now >= this.t0; }
+  // the runner stumbled: he closes right in and keeps chasing a bit longer
+  closeIn(now) {
+    if (!this.chasing(now)) return;
+    this.gap = 0.7;
+    this.chase = Math.max(this.chase, now - this.t0 + 3.5);
+    this.nextBark = now;
+  }
+  // caught! he leaps onto the runner
+  catchRunner(now, x, z) {
+    this.active = true;
+    this.ret = null;
+    this.pounce = { t: 0, x0: this.root.position.x, z0: this.root.position.z, x, z };
+    this.root.visible = true;
+    this.nextBark = now;
+  }
   stop() {
     this.active = false;
+    this.pounce = null;
     this.root.visible = false;
     this.trail.length = 0;
   }
@@ -80,6 +107,17 @@ export class Chaser {
     const age = now - this.t0;
     if (age < 0) return;
     this.root.visible = true;
+    if (this.pounce) {
+      // leap onto the runner, then stay there yapping
+      const P = this.pounce;
+      P.t += dt;
+      const u = Math.min(1, P.t / 0.4);
+      this.root.position.set(P.x0 + (P.x - P.x0) * u, Math.sin(u * Math.PI) * 0.9 + (u >= 1 ? 0.3 : 0), P.z0 + (P.z - P.z0) * u);
+      if (u < 1) this.root.rotation.y = Math.atan2(-(P.x - P.x0), -(P.z - P.z0));
+      this.mixer?.update(dt * (u < 1 ? 1.2 : 0.4));
+      this._bark(now);
+      return;
+    }
     this.mixer?.update(dt * (this.ret?.phase === 'home' ? 0.9 : 1.15));
     const face = (dx, dz) => { if (dx * dx + dz * dz > 1e-6) this.root.rotation.y = Math.atan2(-dx, -dz); };
     // 1) out of the front door: from just inside the doorway to the step
@@ -94,9 +132,9 @@ export class Chaser {
     // 2) the chase: a couple of metres behind the runner, on their exact path
     if (age < this.chase) {
       // he leaves the door well behind the runner and catches up to ~1.6 m
-      const gapLag = 1.6 / Math.max(5, speed);
-      const startLag = this.door ? this.t0 + outT - this.trailT0 : gapLag;
-      const lag = Math.max(gapLag, startLag - (age - outT) * 0.45);
+      const gapLag = this.gap / Math.max(5, speed);
+      const startLag = this.t0 + (this.door ? outT : 0) - this.trailT0;
+      const lag = Math.max(gapLag, startLag - (age - (this.door ? outT : 0)) * this.catchRate);
       const p = this._at(now - lag), q = this._at(now - lag - 0.08);
       if (!p) return;
       this.root.position.set(p.x, Math.max(0, p.y * 0.85), p.z);
