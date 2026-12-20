@@ -10,7 +10,7 @@ export const FIREBASE = {
   projectId: 'holiday-rush-8d942',
 };
 
-const LS = { auth: 'holidayRushAuth', name: 'holidayRushName', best: 'holidayRushBoardBest', pending: 'holidayRushPending' };
+const LS = { auth: 'holidayRushAuth', name: 'holidayRushName', pending: 'holidayRushPending' };
 const ls = {
   get(k, d = null) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
@@ -86,23 +86,18 @@ async function writeBest(collection, rec, auth) {
   return r.ok; // a lower score than the stored best is refused by the rules: that's fine
 }
 
-// Post a finished run (only if it beats this device's best for that runner).
+// Post a finished run. It is always sent: the database rules keep only a higher score, so if
+// the board is ever cleared, the next run posts again whatever this device scored before.
 export async function submit(rec) {
   if (!enabled() || !rec.name || rec.score <= 0) return false;
-  const bests = ls.get(LS.best, {});
-  const wk = weekKey();
-  const kAll = rec.character, kWeek = wk + ':' + rec.character;
-  const needAll = rec.score > (bests[kAll] || 0), needWeek = rec.score > (bests[kWeek] || 0);
-  if (!needAll && !needWeek) return true;
   try {
     const auth = await idToken();
-    if (needAll && await writeBest('scores', rec, auth)) bests[kAll] = rec.score;
-    if (needWeek && await writeBest(wk, rec, auth)) bests[kWeek] = rec.score;
-    ls.set(LS.best, bests);
+    await writeBest('scores', rec, auth);
+    await writeBest(weekKey(), rec, auth);
     ls.set(LS.pending, null);
     return true;
   } catch (e) {
-    // offline: keep it and try again next time
+    // offline: keep the best unsent run and try again next time
     const p = ls.get(LS.pending);
     if (!p || rec.score > p.score) ls.set(LS.pending, rec);
     console.info('[scores] saved for later', e.message);
