@@ -63,6 +63,8 @@ export class Landmark {
         o.material = new THREE.MeshBasicMaterial({ color: 0x1a0e07 });
         this.doorwayMat = o.material;
       } else {
+        // Sharp at the low, grazing angles the street is seen from.
+        if (old.map) { old.map.anisotropy = 8; old.map.needsUpdate = true; }
         o.material = new THREE.MeshLambertMaterial({
           map: old.map, color: old.map ? 0xffffff : old.color,
           emissive: old.map ? 0xffffff : 0x000000, emissiveMap: old.map || null, emissiveIntensity: 0.22,

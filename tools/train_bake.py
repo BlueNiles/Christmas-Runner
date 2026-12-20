@@ -14,16 +14,31 @@ hi = trimesh.load(hi_p, force='mesh')
 img = hi.visual.material.baseColorTexture.convert('RGB')
 tex = np.asarray(img).astype(np.float32)
 H, W = tex.shape[:2]
-fu = hi.visual.uv[hi.faces].mean(1)
-px = np.clip((fu[:, 0] % 1) * W, 0, W - 1).astype(int)
-py = np.clip((1 - fu[:, 1] % 1) * H, 0, H - 1).astype(int)
-fcol = tex[py, px]
 tree = cKDTree(hi.triangles_center)
+HT = hi.triangles; HUV = hi.visual.uv[hi.faces]
+
+def sample(points):
+    # Nearest detailed triangle, then the exact spot on it: interpolate its UVs and
+    # read the original texture bilinearly, so the bake stays as sharp as the source.
+    _, fi = tree.query(points, k=1)
+    A, B, C = HT[fi, 0], HT[fi, 1], HT[fi, 2]
+    v0, v1, v2 = B - A, C - A, points - A
+    d00 = (v0*v0).sum(1); d01 = (v0*v1).sum(1); d11 = (v1*v1).sum(1)
+    d20 = (v2*v0).sum(1); d21 = (v2*v1).sum(1)
+    den = d00*d11 - d01*d01; den[np.abs(den) < 1e-20] = 1e-20
+    v = (d11*d20 - d01*d21) / den; w = (d00*d21 - d01*d20) / den
+    v = np.clip(v, 0, 1); w = np.clip(w, 0, 1); s_ = v + w
+    over = s_ > 1; v[over] /= s_[over]; w[over] /= s_[over]; u = 1 - v - w
+    uv = u[:, None]*HUV[fi, 0] + v[:, None]*HUV[fi, 1] + w[:, None]*HUV[fi, 2]
+    x = (uv[:, 0] % 1) * W - 0.5; y = (1 - uv[:, 1] % 1) * H - 0.5
+    x0 = np.floor(x).astype(int); y0 = np.floor(y).astype(int); fx = (x - x0)[:, None]; fy = (y - y0)[:, None]
+    x0c, x1c = np.clip(x0, 0, W-1), np.clip(x0+1, 0, W-1); y0c, y1c = np.clip(y0, 0, H-1), np.clip(y0+1, 0, H-1)
+    return (tex[y0c, x0c]*(1-fx)*(1-fy) + tex[y0c, x1c]*fx*(1-fy) + tex[y1c, x0c]*(1-fx)*fy + tex[y1c, x1c]*fx*fy)
 
 lo = trimesh.load(lo_p, force='mesh', process=True)
 V, F = lo.vertices.astype(np.float32), lo.faces.astype(np.uint32)
 atlas = xatlas.Atlas(); atlas.add_mesh(V, F)
-po = xatlas.PackOptions(); po.resolution = T; po.padding = 2; po.bilinear = True
+po = xatlas.PackOptions(); po.resolution = T; po.padding = 4; po.bilinear = True
 atlas.generate(pack_options=po)
 vmap, idx, uvs = atlas[0]
 
@@ -49,9 +64,7 @@ for tri in idx:
 
 filled = ~np.isnan(P[..., 0])
 q = P[filled]
-dist, nn = tree.query(q, k=6)
-w = 1 / (dist + 1e-5); w /= w.sum(1, keepdims=True)
-col = (fcol[nn] * w[..., None]).sum(1)
+col = np.concatenate([sample(q[i:i+200000]) for i in range(0, len(q), 200000)])
 out = np.zeros((T, T, 3), np.float32); out[filled] = col
 # Pad charts outward so texture filtering never shows black seams.
 _, (iy, ix) = ndimage.distance_transform_edt(~filled, return_indices=True)

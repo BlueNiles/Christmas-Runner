@@ -51,9 +51,9 @@ export class TrainFleet {
     geo.computeBoundingSphere();
     this.natural[key] = s.x * (this.W / s.z);
     const map = src.material.map || null;
-    if (map) { map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4; }
+    if (map) { map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; }
     const mat = new THREE.MeshLambertMaterial({
-      map, emissive: map ? 0xffffff : 0, emissiveMap: map, emissiveIntensity: 0.28,
+      map, emissive: map ? 0xffffff : 0, emissiveMap: map, emissiveIntensity: 0.2,
     });
     const im = new THREE.InstancedMesh(geo, mat, MAX_CARS);
     im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
