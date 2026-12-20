@@ -1,0 +1,85 @@
+// Holiday Rush offline cache (made by tools/build_sw.py; edit tools/sw.template.js instead).
+// Code (the page and its scripts) comes from the network first, so updates show up straight
+// away, and from the cache when offline. Models, pictures and sounds come from the cache and
+// are refreshed in the background. High scores always go to the network.
+const VERSION = '3db88e4feb';
+const CACHE = 'holiday-rush-' + VERSION;
+const FILES = [
+ "./",
+ "assets/cruz.glb",
+ "assets/hoka.glb",
+ "assets/house.glb",
+ "assets/icons/apple-touch-icon.png",
+ "assets/icons/icon-192.png",
+ "assets/icons/icon-512.png",
+ "assets/icons/maskable-512.png",
+ "assets/miles.glb",
+ "assets/perro.glb",
+ "assets/player.glb",
+ "assets/portraits/Cruz.webp",
+ "assets/portraits/Hoka.webp",
+ "assets/portraits/L.webp",
+ "assets/portraits/Miles.webp",
+ "assets/portraits/Perro.webp",
+ "assets/sounds/perro-bark.mp3",
+ "assets/trains/christmas-coach.glb",
+ "assets/trains/christmas-engine.glb",
+ "assets/trains/christmas-freight.glb",
+ "assets/trains/dead-coach.glb",
+ "assets/trains/dead-engine.glb",
+ "assets/trains/dead-freight.glb",
+ "assets/trains/halloween-coach.glb",
+ "assets/trains/halloween-engine.glb",
+ "assets/trains/halloween-freight.glb",
+ "index.html",
+ "manifest.webmanifest",
+ "src/character.js",
+ "src/chaser.js",
+ "src/cruz.js",
+ "src/holidays.js",
+ "src/landmark.js",
+ "src/leaderboard.js",
+ "src/main.js",
+ "src/missions.js",
+ "src/outfits.js",
+ "src/powerup.js",
+ "src/props.js",
+ "src/skateboard.js",
+ "src/trains.js",
+ "src/world.js",
+ "vendor/three/LICENSE",
+ "vendor/three/addons/loaders/GLTFLoader.js",
+ "vendor/three/addons/utils/BufferGeometryUtils.js",
+ "vendor/three/addons/utils/SkeletonUtils.js",
+ "vendor/three/three.core.js",
+ "vendor/three/three.module.js"
+];
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys()
+    .then((keys) => Promise.all(keys.filter((k) => k.startsWith('holiday-rush-') && k !== CACHE).map((k) => caches.delete(k))))
+    .then(() => self.clients.claim()));
+});
+const isCode = (url, req) => req.mode === 'navigate' || /\.(html|js|webmanifest)$/.test(url.pathname) || url.pathname.endsWith('/');
+self.addEventListener('fetch', (e) => {
+  const req = e.request, url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (isCode(url, req)) {
+    e.respondWith(fetch(req).then((res) => {
+      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+      return res;
+    }).catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match('./'))));
+    return;
+  }
+  e.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => {
+    const net = fetch(req).then((res) => {
+      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+      return res;
+    });
+    if (hit) { e.waitUntil(net.catch(() => {})); return hit; }
+    return net;
+  }));
+});
