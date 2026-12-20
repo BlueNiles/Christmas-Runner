@@ -3,7 +3,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createSlideClip, createLandClip, skinnedBounds } from './character.js';
 import { Landmark, trainBlocksHouse, nearestSlot } from './landmark.js';
 import { TrainFleet } from './trains.js';
-import { attachSkateboard, addCapBrim } from './skateboard.js';
+import { attachSkateboard, addCapBrim, makeRideBoard } from './skateboard.js';
+import { BoardPickups } from './powerup.js';
 import { Chaser, playBark, loadBark } from './chaser.js';
 import { Missions, renderMissions, renderOverMissions, toast } from './missions.js';
 import { World } from './world.js';
@@ -177,6 +178,34 @@ const trains = new TrainFleet(scene, { width: TRAIN_W, height: TRAIN_H, models: 
 // Perro guards the family house: he chases whoever comes back out (unless you are Perro).
 const chaser = new Chaser(scene, { url: globalThis.__runnerPrivateModels?.Perro || 'assets/perro.glb', height: 0.8, fenceX: world.edgeX });
 let chaseClock = 0;
+// Skateboard power-up: pickups on the track and the board the runner rides.
+const pickups = new BoardPickups(scene);
+const RIDE = { time: 10, milesTime: 15, boost: 1.15, every: 380 };
+let rideBoard = null, rideBoardArt = null, lastPickupD = 0;
+function rideMesh() {
+  const art = characterId === 'Miles';
+  if (art) return (rideBoardArt ||= makeRideBoard({ art: true }));
+  return (rideBoard ||= makeRideBoard());
+}
+function startRide() {
+  G.ride = characterId === 'Miles' ? RIDE.milesTime : RIDE.time;
+  G.rideMax = G.ride;
+  for (const b of [rideBoard, rideBoardArt]) if (b) b.removeFromParent();
+  const b = rideMesh();
+  runner.root.add(b);
+  b.position.set(0, 0, 0);
+  if (glb?.board) glb.board.visible = false; // Miles: his hand-held deck is under his feet now
+  ui.rideHud.classList.remove('hidden');
+  beep(660, 0.1, 'square', 0.04, 1.6); setTimeout(() => beep(990, 0.14, 'square', 0.04, 1.3), 90);
+}
+function endRide(broken = false) {
+  G.ride = 0;
+  for (const b of [rideBoard, rideBoardArt]) if (b) b.removeFromParent();
+  if (glb?.board) glb.board.visible = true;
+  ui.rideHud.classList.add('hidden');
+  if (broken) { flash(0.5); G.shake = 0.4; G.safe = 1.2; beep(240, 0.25, 'sawtooth', 0.05, 0.4); }
+  else beep(520, 0.12, 'triangle', 0.04, 0.6);
+}
 let testTimeScale = 1; // test hook: slow motion
 const themeLabel = document.getElementById('season-hud');
 const seasonMeter = document.getElementById('season-progress');
@@ -583,6 +612,8 @@ const ui = {
   pauseBtn: document.getElementById('pause-btn'),
   paused: document.getElementById('paused'),
   card: document.getElementById('holiday-card'),
+  rideHud: document.getElementById('ride-hud'),
+  rideBar: document.getElementById('ride-bar'),
   overTitle: document.querySelector('#over .title'),
 };
 
@@ -646,6 +677,7 @@ function resetGame() {
   landmark.reset(0);
   landmark.manual = false;
   HR.phase = ''; HR.slot = -1; HR.ease = 0; chaser.stop(); G.caught = false;
+  if (G.ride > 0) endRide(); G.ride = 0; G.safe = 0; pickups.clear(); lastPickupD = 0;
   runner.root.visible = true; contactShadow.visible = true;
   runner.root.rotation.set(0, 0, 0);
   runner.root.position.set(0, 0, 0);
@@ -723,6 +755,7 @@ function flash(opacity = 0.45) {
 
 function crash() {
   if (G.state !== 'playing' || testInvincible) return;
+  if (G.ride > 0) endRide();
   G.state = 'crashed';
   G.crashTimer = 0.9;
   G.shake = 0.6;
@@ -871,6 +904,12 @@ function spawnRow(z) {
     placed.push(spawnObstacle(type, lane, z));
   }
   placeCoins(z, placed, free);
+  // now and then a skateboard floats over a free lane (not right in front of a train)
+  if (dist - lastPickupD > RIDE.every && dist > 150 && Math.random() < 0.3) {
+    const used = new Set(placed.map((o) => o.lane));
+    const lane = [0, 1, 2].find((l) => free[l] && !used.has(l) && !obstacles.some((o) => o.lane === l && o.zMax > z - 30 && o.zMin < z + 4));
+    if (lane !== undefined) { pickups.spawn(laneX(lane), z); lastPickupD = dist; }
+  }
 }
 
 function placeCoins(z, placed, free) {
@@ -905,7 +944,7 @@ function placeCoins(z, placed, free) {
 // The stretch around the family house at the end of each holiday stays clear.
 function inHouseZone(d) {
   const off = ((d % HOLIDAY.length) + HOLIDAY.length) % HOLIDAY.length;
-  return off > HOLIDAY.houseAt - 105 || off < HOLIDAY.houseAt + 40 - HOLIDAY.length; // long trains reach back ~35 m
+  return off > HOLIDAY.houseAt - 105 || off < HOLIDAY.houseAt + 52 - HOLIDAY.length; // ramps reach ~7 m toward you // long trains reach back ~35 m
 }
 function spawnAhead() {
   while (G.nextRowZ > G.pz - SPAWN_AHEAD) {
@@ -1069,7 +1108,9 @@ const _footV = new THREE.Vector3();
 function updatePlaying(dt) {
   G.speed = Math.min(CONFIG.maxSpeed, G.speed + CONFIG.acceleration * dt);
   const prevPz = G.pz;
-  G.pz -= G.speed * dt;
+  G.pz -= G.speed * dt * (G.ride > 0 ? RIDE.boost : 1);
+  if (G.ride > 0) { G.ride -= dt; ui.rideBar.style.width = Math.max(0, G.ride / G.rideMax * 100) + '%'; if (G.ride <= 0) endRide(); }
+  G.safe = Math.max(0, (G.safe || 0) - dt);
   G.px += (laneX(G.lane) - G.px) * damp(16, dt);
   G.rollTimer = Math.max(0, G.rollTimer - dt);
   G.landTimer = Math.max(0, G.landTimer - dt);
@@ -1109,9 +1150,19 @@ function updatePlaying(dt) {
 
   // collisions
   const h = G.rollTimer > 0 ? ROLL_H : STAND_H;
-  for (const o of obstacles) {
+  for (let oi = obstacles.length - 1; oi >= 0; oi--) {
+    const o = obstacles[oi];
     if (!overlaps(o, G.px, G.py, G.pz, h)) continue;
+    if (G.safe > 0) continue;
     const wasInFront = prevPz - PLAYER_HALF_D >= o.prevZMax - 0.25;
+    if (G.ride > 0 && !testInvincible) {
+      // the board takes the hit and breaks instead of you
+      endRide(true);
+      if (!o.train) { release(o.poolKind, o.mesh); obstacles.splice(oi, 1); }
+      else if (!wasInFront) { const side = Math.sign(G.px - o.x) || 1; G.px = o.x + side * (o.w / 2 + PLAYER_HALF_W + 0.02); G.lane = G.prevLane; }
+      else G.safe = Math.max(G.safe, (G.pz - o.zMin) / Math.max(5, G.speed) + 0.3); // ghost through the rest of the train
+      continue;
+    }
     if (o.train && !wasInFront) {
       // side bump while changing lanes: bounce back
       const side = Math.sign(G.px - o.x) || 1;
@@ -1135,6 +1186,9 @@ function updatePlaying(dt) {
       beep(1320, 0.07, 'square', 0.025, 1.3);
     }
   }
+
+  // skateboard power-up
+  if (pickups.collect(G.px, G.py, G.pz)) startRide();
 
   // barriers passed without crashing
   for (const o of obstacles) {
@@ -1175,6 +1229,7 @@ function maybeStartHouseRun() {
   HR.nextColor = holidayAt(D + 30).color;
   HR.phase = 'approach'; HR.t = 0;
   G.state = 'house';
+  if (G.ride > 0) endRide();
   G.yaw = 0;
   G.lane = HR.lane; G.rollTimer = 0;
   landmark.manual = true;
@@ -1302,6 +1357,7 @@ function recycle() {
       obstacles.splice(i, 1);
     }
   }
+  pickups.update(0, G.pz + DESPAWN_BEHIND);
   for (let i = coins.length - 1; i >= 0; i--) {
     if (coins[i].z > G.pz + DESPAWN_BEHIND) {
       freeCoin(coins[i]);
@@ -1361,7 +1417,7 @@ function animateRunner(dt, t) {
 
   // GLB character
   if (glb) {
-    const want = G.state === 'menu' ? 'idle' : !G.grounded ? 'jump' : rolling ? 'roll' : G.landTimer > 0 ? 'land' : 'run';
+    const want = G.state === 'menu' ? 'idle' : !G.grounded ? 'jump' : rolling ? 'roll' : G.ride > 0 ? 'idle' : G.landTimer > 0 ? 'land' : 'run';
     playGlbAction(want);
     if (glb.actions.run) glb.actions.run.timeScale = G.state === 'menu' ? 0.4 : Math.min(2, G.speed / CONFIG.startSpeed);
     glb.pivot.scale.set(1,1,1);
@@ -1376,7 +1432,7 @@ function animateRunner(dt, t) {
       if (lowest < -0.01) lift = Math.min(0.12, -lowest - 0.01); // real blend dips are under ~10 cm
     }
     glb.lift = (glb.lift ?? 0) + (lift - (glb.lift ?? 0)) * (lift > (glb.lift ?? 0) ? 1 : damp(30, dt));
-    glb.pivot.position.y = glb.lift;
+    glb.pivot.position.y = glb.lift + (G.ride > 0 ? 0.14 : 0);
     if (glb.flutter) {
       // shirt catches more wind the faster he runs, flares in the air, settles when idle
       const running = G.state === 'playing' ? 0.45 + 0.55 * (G.speed - CONFIG.startSpeed) / (CONFIG.maxSpeed - CONFIG.startSpeed) : 0.12;
@@ -1467,6 +1523,7 @@ function frame(timestamp) {
   const t = timer.getElapsed();
   if (G.state === 'paused') { renderer.render(scene, camera); requestAnimationFrame(frame); return; }
 
+  pickups.update(dt, G.pz + DESPAWN_BEHIND);
   if (G.state === 'house' || G.state === 'playing' || (G.state === 'crashed' && G.caught)) {
     chaseClock += dt;
     if (G.state !== 'crashed') chaser.record(chaseClock, G.px, G.py, G.pz);
@@ -1504,6 +1561,8 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   testSkateboard() { if (glb && !glb.board) glb.board = attachSkateboard(glb, glb.actions.run?.getClip()); return !!glb?.board; },
   set timeScale(v) { testTimeScale = v; },
   testStumble() { stumble(); },
+  testPickup(lane, ahead) { pickups.spawn(laneX(lane), G.pz - ahead); },
+  get ride() { return { time: G.ride || 0, safe: G.safe || 0, pickups: pickups.items.length }; },
   quitToMenu() { quitToMenu(); },
   get chaser() { return { ready: chaser.ready, active: chaser.active, visible: chaser.root.visible, pos: chaser.root.position.toArray(), trail: chaser.trail.length, phase: chaser.ret?.phase || (chaser.active ? 'chase' : ''), yaw: chaser.root.rotation.y }; },
   get houseRun() { return { phase: HR.phase, slot: HR.slot, next: HR.nextName, visible: runner.root.visible, x: G.px, z: G.pz, state: G.state }; },
@@ -1532,7 +1591,7 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
     G.pz = -d; G.nextRowZ = G.pz - 40; G.laneEnd = [Infinity, Infinity, Infinity];
     for (let i = 0; i < NUM_TILES; i++) { tileZ[i] = Math.round(G.pz / TILE_LEN) * TILE_LEN + TILE_LEN - i * TILE_LEN; world.layoutTile(i, tileZ[i]); }
     landmark.reset(G.pz);
-    HR.slot = -1; HR.phase = ''; HR.ease = 0; landmark.manual = false; chaser.stop();
+    HR.slot = -1; HR.phase = ''; HR.ease = 0; landmark.manual = false; chaser.stop(); pickups.clear(); lastPickupD = -G.pz;
     if (clear) G.nextRowZ = G.pz - 400; else spawnAhead();
   },
   get house() { const ex = landmark.doorExit(); return { ready: landmark.ready, slot: landmark.slot, side: landmark.side, distance: landmark.slotDistance(), door: landmark.door.angle, open: landmark.doorOpen, exit: ex && { position: ex.position.toArray(), forward: ex.forward.toArray() } }; },

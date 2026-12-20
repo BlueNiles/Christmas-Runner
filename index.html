@@ -149,6 +149,10 @@
     #toast.show { transform:translateY(0); opacity:1; }
     #toast .t-check { background:#7dffa8; color:#0c3a22; border-radius:50%; width:22px; height:22px; display:grid; place-items:center; font-weight:900; flex:none; }
     #toast .t-stars { color:#ffd23f; font-weight:900; white-space:nowrap; }
+    .ride-hud { display: flex; align-items: center; gap: 8px; padding: 6px 12px; }
+    .ride-icon { font-size: 18px; line-height: 1; }
+    .ride-track { width: 70px; height: 8px; border-radius: 9px; background: #ffffff30; overflow: hidden; }
+    #ride-bar { height: 100%; width: 100%; background: linear-gradient(90deg, #1fd1ff, #ffd23f); border-radius: 9px; }
     #woof { position: fixed; z-index: 4; pointer-events: none; transform: translate(-50%, -100%); opacity: 0;
       font: 900 italic 18px system-ui, sans-serif; color: #3b2400; background: #fff6dc; border: 2px solid #3b2400; border-radius: 14px; padding: 3px 10px; }
     #woof::after { content: ''; position: absolute; left: 50%; bottom: -8px; border: 6px solid transparent; border-top-color: #3b2400; transform: translateX(-50%); }
@@ -176,6 +180,7 @@
         <div class="pill"><div class="coin-dot"></div><span id="coins-hud">0</span></div>
         <button class="pill pause-btn hidden" id="pause-btn" aria-label="Pause">II</button>
       </div>
+      <div class="pill ride-hud hidden" id="ride-hud"><span class="ride-icon">&#128761;</span><div class="ride-track"><div id="ride-bar"></div></div></div>
       <div class="pill" id="best-hud">BEST 0</div>
     </div>
   </div>

@@ -165,6 +165,20 @@ with sync_playwright() as p:
         check('second stumble while chased: Perro catches you', pg.evaluate("document.querySelector('#over .title').textContent") == 'PERRO GOT YOU!')
         pg.evaluate("__game.quitToMenu()"); time.sleep(0.3)
 
+    # 7e1. skateboard power-up: grab it, ride, and the board takes one crash
+    pg.evaluate("__game.invincible = false; __game.start()"); time.sleep(0.3)
+    pg.evaluate("__game.teleport(60, true)"); time.sleep(0.2)
+    pg.evaluate("__game.testPickup(__game.G.lane, 12)"); time.sleep(1.2)
+    r1 = pg.evaluate("__game.ride")
+    check('grabbing the skateboard starts a ride', r1['time'] > 5, r1)
+    pg.evaluate("__game.testSpawn('low', __game.G.lane, 8)"); time.sleep(1.0)
+    r2 = pg.evaluate("[__game.G.state, __game.ride]")
+    check('the board breaks instead of you on a crash', r2[0] == 'playing' and r2[1]['time'] <= 0, r2)
+    pg.evaluate("__game.testSpawn('low', __game.G.lane, 10)")
+    pg.wait_for_function("__game.G.state === 'over'", timeout=30000)
+    check('without the board the next crash ends the run', True)
+    pg.evaluate("__game.quitToMenu()"); time.sleep(0.3)
+
     # 7e. missions screen from the menu
     pg.click('#missions-btn', force=True); time.sleep(0.3)
     ms = pg.evaluate("[!document.getElementById('missions').classList.contains('hidden'), document.querySelectorAll('#missions .m-daily .mission').length, document.querySelectorAll('#missions .m-holiday').length, __game.G.state]")

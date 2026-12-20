@@ -164,3 +164,33 @@ export function addCapBrim(rec, { at = [0, 1.733, -0.108], width = 0.2, length =
   head.add(brim);
   return brim;
 }
+
+// A board to ride (the power-up): deck flat, wheels down, nose pointing the way the runner
+// runs (-Z), centred under the runner's feet with the wheels on the ground (y = 0).
+// art: true for Miles's own skull-art deck, otherwise a glowing flame board.
+export function makeRideBoard({ art = false } = {}) {
+  const inner = new THREE.Group();
+  const deck = new THREE.Mesh(skateboardGeo(), litVC);
+  inner.add(deck);
+  if (art) deckArt(deck);
+  else {
+    const g = new Geo();
+    g.add(BOX, 0x1fd1ff, [0, deckY, 0.0145], [L * 0.72, W * 0.98, 0.002]);
+    g.add(BOX, 0xffd23f, [0, deckY, 0.0162], [L * 0.62, 0.05, 0.002]);
+    g.add(BOX, 0xff4fa0, [0, deckY + 0.055, 0.0162], [L * 0.5, 0.02, 0.002]);
+    g.add(BOX, 0xff4fa0, [0, deckY - 0.055, 0.0162], [L * 0.5, 0.02, 0.002]);
+    deck.add(new THREE.Mesh(g.build(), litVC));
+  }
+  // board space: length X, width Y, wheels +Z  ->  length -Z (nose forward), width X, wheels down
+  inner.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(
+    new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, -1, 0)));
+  const outer = new THREE.Group();
+  outer.add(inner);
+  outer.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(outer);
+  const c = box.getCenter(new THREE.Vector3());
+  inner.position.set(-c.x, -box.min.y, -c.z);
+  outer.scale.setScalar(1.25);
+  outer.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+  return outer;
+}
