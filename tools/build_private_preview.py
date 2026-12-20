@@ -19,7 +19,9 @@ modules=[
  ('skateboard','src/skateboard.js',{'three':'three','./props.js':'props','three/addons/utils/BufferGeometryUtils.js':'geometry'}),
  ('chaser','src/chaser.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader'}),
  ('powerup','src/powerup.js',{'three':'three','./skateboard.js':'skateboard'}),
- ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./landmark.js':'landmark','./trains.js':'trains','./skateboard.js':'skateboard','./chaser.js':'chaser','./powerup.js':'powerup','./holidays.js':'holidays','./missions.js':'missions','./world.js':'world','./props.js':'props','./cruz.js':'cruz'}),
+ ('leaderboard','src/leaderboard.js',{}),
+ ('outfits','src/outfits.js',{'three':'three','./props.js':'props'}),
+ ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./landmark.js':'landmark','./trains.js':'trains','./skateboard.js':'skateboard','./chaser.js':'chaser','./powerup.js':'powerup','./leaderboard.js':'leaderboard','./outfits.js':'outfits','./holidays.js':'holidays','./missions.js':'missions','./world.js':'world','./props.js':'props','./cruz.js':'cruz'}),
 ]
 data=[]
 for name,path,deps in modules:

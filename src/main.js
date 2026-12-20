@@ -5,6 +5,8 @@ import { Landmark, trainBlocksHouse, nearestSlot } from './landmark.js';
 import { TrainFleet } from './trains.js';
 import { attachSkateboard, addCapBrim, makeRideBoard } from './skateboard.js';
 import { BoardPickups } from './powerup.js';
+import * as Scores from './leaderboard.js';
+import { OUTFITS, wearOutfit, outfitState } from './outfits.js';
 import { Chaser, playBark, loadBark } from './chaser.js';
 import { Missions, renderMissions, renderOverMissions, toast } from './missions.js';
 import { World } from './world.js';
@@ -502,6 +504,7 @@ function loadCharacter(id) {
 function characterExtras(id, rec) {
   const extra = CHARACTER_EXTRAS[id];
   if (extra) extra(rec);
+  wearOutfit(rec, outfitState.wearing(id));
 }
 const CHARACTER_EXTRAS = {
   Miles(rec) {
@@ -677,7 +680,7 @@ function resetGame() {
   landmark.reset(0);
   landmark.manual = false;
   HR.phase = ''; HR.slot = -1; HR.ease = 0; chaser.stop(); G.caught = false;
-  if (G.ride > 0) endRide(); G.ride = 0; G.safe = 0; pickups.clear(); lastPickupD = 0;
+  if (G.ride > 0) endRide(); G.ride = 0; G.safe = 0; pickups.clear(); lastPickupD = 0; G.runSecs = 0; G.testRun = false;
   runner.root.visible = true; contactShadow.visible = true;
   runner.root.rotation.set(0, 0, 0);
   runner.root.position.set(0, 0, 0);
@@ -739,6 +742,7 @@ function gameOver() {
   ui.best.textContent = `BEST ${G.best}`;
   ui.newBest.classList.toggle('hidden', !isBest);
   ui.overTitle.textContent = G.caught ? 'PERRO GOT YOU!' : 'RUN OVER!';
+  postRun();
   missions.runEnd();
   renderOverMissions(document.getElementById('over-missions'), missions);
   ui.over.classList.remove('hidden');
@@ -1097,6 +1101,126 @@ for (const id of ['missions-btn', 'over-missions-btn']) {
   b.addEventListener('click', openMissions);
 }
 document.getElementById('missions-close').addEventListener('click', closeMissions);
+
+// ---------------------------------------------------------------- shared high scores
+const scoresEl = document.getElementById('scores'), scList = document.getElementById('sc-list'), scStatus = document.getElementById('sc-status');
+const overBoard = document.getElementById('over-board'), nameDlg = document.getElementById('name-dialog');
+const HOLIDAY_NAME = Object.fromEntries(HOLIDAYS.map((h) => [h.id, h.name]));
+let scoresTab = 'all';
+const portraitURL = (id) => document.querySelector(`.pick[data-character="${id}"] img`)?.src || '';
+const escHTML = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function scoreRows(rows, { compact = false } = {}) {
+  const me = Scores.myUid();
+  return rows.map((r, i) => `<div class="sc-row${i === 0 ? ' first' : ''}${r.uid === me ? ' me' : ''}">
+    <div class="sc-rank">${i === 0 ? '&#128081;' : i + 1}</div><img src="${portraitURL(r.character)}" alt="">
+    <div class="sc-name">${escHTML(r.name)}${compact ? '' : `<small>${escHTML(r.character)} · reached ${escHTML(r.holiday)}</small>`}</div>
+    <div class="sc-score">${r.score}</div></div>`).join('');
+}
+async function loadScores(tab) {
+  scoresTab = tab;
+  scoresEl.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  if (!Scores.enabled()) { scList.innerHTML = ''; scStatus.textContent = 'The high-score board is coming soon!'; return; }
+  scStatus.textContent = 'Loading…';
+  try {
+    const rows = await Scores.top(tab, 10);
+    if (scoresTab !== tab) return;
+    scList.innerHTML = scoreRows(rows);
+    scStatus.textContent = rows.length ? '' : (tab === 'week' ? 'No scores yet this week. Be the first!' : 'No scores yet. Be the first!');
+  } catch { scList.innerHTML = ''; scStatus.textContent = 'Can’t reach the high-score board right now.'; }
+}
+function openScores(e) {
+  e?.stopPropagation();
+  missionsOpen = true; // keeps Enter / taps from starting a run underneath
+  scoresEl.classList.remove('hidden');
+  loadScores(scoresTab);
+}
+function closeScores(e) { e?.stopPropagation(); scoresEl.classList.add('hidden'); setTimeout(() => { missionsOpen = false; }, 50); }
+for (const id of ['scores-btn', 'over-scores-btn']) {
+  const b = document.getElementById(id);
+  b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  b.addEventListener('click', openScores);
+}
+document.getElementById('scores-close').addEventListener('click', closeScores);
+scoresEl.addEventListener('click', (e) => { e.stopPropagation(); const t = e.target.closest('.tab'); if (t) loadScores(t.dataset.tab); });
+
+// nickname: pick a suggested name or type one (filtered); asked once, after the first score
+function askName() {
+  return new Promise((resolve) => {
+    const chips = document.getElementById('name-chips'), input = document.getElementById('name-input'), why = document.getElementById('name-why');
+    chips.innerHTML = Scores.suggestNames(4).map((n) => `<button>${escHTML(n)}</button>`).join('');
+    input.value = ''; why.textContent = '';
+    chips.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; chips.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); input.value = b.textContent; why.textContent = ''; };
+    const done = (name) => { nameDlg.classList.add('hidden'); setTimeout(() => { missionsOpen = false; }, 50); resolve(name); };
+    document.getElementById('name-save').onclick = (e) => {
+      e.stopPropagation();
+      const c = Scores.cleanName(input.value);
+      if (!c.ok) { why.textContent = c.why; return; }
+      Scores.saveName(c.name); done(c.name);
+    };
+    document.getElementById('name-skip').onclick = (e) => { e.stopPropagation(); done(''); };
+    nameDlg.onclick = (e) => e.stopPropagation();
+    missionsOpen = true;
+    nameDlg.classList.remove('hidden');
+  });
+}
+async function postRun() {
+  overBoard.innerHTML = '';
+  if (!Scores.enabled() || G.testRun || G.score <= 0) return;
+  const rec = { score: G.score, coins: G.coins, character: characterId, holiday: HOLIDAY_NAME[holiday.f < 0.5 ? holiday.cur : holiday.next] || 'Halloween', secs: G.runSecs || 0 };
+  let name = Scores.savedName();
+  if (!name) name = await askName();
+  if (!name) return;
+  overBoard.textContent = 'Posting your score…';
+  const ok = await Scores.submit({ ...rec, name });
+  try {
+    const rows = await Scores.top('week', 10);
+    const me = Scores.myUid(), i = rows.findIndex((r) => r.uid === me);
+    overBoard.innerHTML = (i >= 0 ? `<div style="margin-bottom:6px">You're <b>#${i + 1}</b> this week!</div>` : `<div style="margin-bottom:6px">This week's top 3</div>`) + scoreRows(rows.slice(0, 3), { compact: true });
+  } catch { overBoard.textContent = ok ? '' : 'Score saved. It will post when you’re back online.'; }
+}
+Scores.retryPending();
+
+// ---------------------------------------------------------------- outfits shop
+const outfitsEl = document.getElementById('outfits'), ofGrid = document.getElementById('of-grid');
+function renderOutfits() {
+  const runner = characterId, wearing = outfitState.wearing(runner);
+  outfitsEl.querySelector('.m-stars').textContent = missions.stars;
+  document.getElementById('outfit-for').textContent = 'For ' + CONFIG.characters[runner].name;
+  ofGrid.innerHTML = OUTFITS.map((o) => {
+    const owned = outfitState.owned(o.id), on = wearing === o.id;
+    const btn = on ? `<button class="off" data-act="off" data-id="${o.id}">Take off</button>`
+      : owned ? `<button data-act="wear" data-id="${o.id}">Wear</button>`
+      : `<button class="buy" data-act="buy" data-id="${o.id}" ${missions.stars < o.price ? 'disabled' : ''}>★ ${o.price}</button>`;
+    return `<div class="of-card${on ? ' on' : ''}"><div class="of-icon">${o.icon}</div><div class="of-name">${o.name}</div>${btn}</div>`;
+  }).join('');
+}
+function setOutfit(id) {
+  outfitState.wear(characterId, id);
+  const rec = characterCache.get(characterId);
+  if (rec) wearOutfit(rec, id);
+}
+ofGrid.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const o = OUTFITS.find((x) => x.id === b.dataset.id);
+  if (b.dataset.act === 'buy') {
+    if (!missions.spend(o.price)) return;
+    outfitState.buy(o.id); setOutfit(o.id); updateStars();
+    beep(880, 0.1, 'triangle', 0.05, 1.5); setTimeout(() => beep(1320, 0.14, 'triangle', 0.05, 1.2), 100);
+  } else if (b.dataset.act === 'wear') setOutfit(o.id);
+  else setOutfit(null);
+  renderOutfits();
+});
+function openOutfits(e) { e?.stopPropagation(); missionsOpen = true; renderOutfits(); outfitsEl.classList.remove('hidden'); }
+function closeOutfits(e) { e?.stopPropagation(); outfitsEl.classList.add('hidden'); updateStars(); setTimeout(() => { missionsOpen = false; }, 50); }
+{
+  const b = document.getElementById('outfits-btn');
+  b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  b.addEventListener('click', openOutfits);
+  document.getElementById('outfits-close').addEventListener('click', closeOutfits);
+  outfitsEl.addEventListener('click', (e) => e.stopPropagation());
+}
 missionsEl.addEventListener('click', (e) => e.stopPropagation());
 
 // =====================================================================
@@ -1107,6 +1231,7 @@ const _footV = new THREE.Vector3();
 
 function updatePlaying(dt) {
   G.speed = Math.min(CONFIG.maxSpeed, G.speed + CONFIG.acceleration * dt);
+  G.runSecs = (G.runSecs || 0) + dt;
   const prevPz = G.pz;
   G.pz -= G.speed * dt * (G.ride > 0 ? RIDE.boost : 1);
   if (G.ride > 0) { G.ride -= dt; ui.rideBar.style.width = Math.max(0, G.ride / G.rideMax * 100) + '%'; if (G.ride <= 0) endRide(); }
@@ -1244,6 +1369,7 @@ function maybeStartHouseRun() {
 }
 function updateHouseRun(dt) {
   HR.t += dt;
+  G.runSecs = (G.runSecs || 0) + dt;
   const doorZ = HR.exit.z;
   // fall back to the ground if we were in the air or on a train
   if (G.py > 0) { G.vy -= CONFIG.gravity * dt; G.py = Math.max(0, G.py + G.vy * dt); if (G.py === 0) G.vy = 0; }
@@ -1561,12 +1687,13 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   testSkateboard() { if (glb && !glb.board) glb.board = attachSkateboard(glb, glb.actions.run?.getClip()); return !!glb?.board; },
   set timeScale(v) { testTimeScale = v; },
   testStumble() { stumble(); },
+  testOutfit(id) { setOutfit(id); return !!characterCache.get(characterId)?.outfit; },
   testPickup(lane, ahead) { pickups.spawn(laneX(lane), G.pz - ahead); },
   get ride() { return { time: G.ride || 0, safe: G.safe || 0, pickups: pickups.items.length }; },
   quitToMenu() { quitToMenu(); },
   get chaser() { return { ready: chaser.ready, active: chaser.active, visible: chaser.root.visible, pos: chaser.root.position.toArray(), trail: chaser.trail.length, phase: chaser.ret?.phase || (chaser.active ? 'chase' : ''), yaw: chaser.root.rotation.y }; },
   get houseRun() { return { phase: HR.phase, slot: HR.slot, next: HR.nextName, visible: runner.root.visible, x: G.px, z: G.pz, state: G.state }; },
-  get model() { return {character: characterId, watch: !!glb?.watch, flutterVerts: glb?.flutter?.flutterVerts ?? 0, wind: glb?.windNow ?? 0, status: modelStatus, clip: glb?.current?.getClip().name, actions: Object.keys(glb?.actions || {}), scale: glb?.pivot.scale.y, time: glb?.current?.time}; },
+  get model() { return {character: characterId, outfit: characterCache.get(characterId)?.outfit?.name ?? null, watch: !!glb?.watch, flutterVerts: glb?.flutter?.flutterVerts ?? 0, wind: glb?.windNow ?? 0, status: modelStatus, clip: glb?.current?.getClip().name, actions: Object.keys(glb?.actions || {}), scale: glb?.pivot.scale.y, time: glb?.current?.time}; },
   get season(){return {name:currentSeason,mix:seasonMix,holiday:holiday.f<0.5?holiday.cur:holiday.next,from:holiday.cur,next:holiday.next,blend:holiday.f,n:holiday.n}}, get performance(){return {ratio:renderRatio,frameMs:renderAvg,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,programs:renderer.info.programs?.length,freeCandy:COIN_CAP-coinSlots.candy.length,freeCanes:COIN_CAP-coinSlots.cane.length,coinsOut:Object.fromEntries(Object.entries(coinSlots).map(([k,v])=>[k,v.length])),pooled:[...pools.values()].reduce((a,l)=>a+l.length,0)}},
   testCandy(lane, dz) { for (let i = 0; i < 5; i++) addCoin(laneX(lane), 1.0, G.pz - dz - i * 2.2); return coins.length; },
   testSpawn(type, lane, dz){ return spawnObstacle(type, lane, G.pz - dz).type; }, get testTime(){ return performance.now(); },
@@ -1592,6 +1719,7 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
     for (let i = 0; i < NUM_TILES; i++) { tileZ[i] = Math.round(G.pz / TILE_LEN) * TILE_LEN + TILE_LEN - i * TILE_LEN; world.layoutTile(i, tileZ[i]); }
     landmark.reset(G.pz);
     HR.slot = -1; HR.phase = ''; HR.ease = 0; landmark.manual = false; chaser.stop(); pickups.clear(); lastPickupD = -G.pz;
+    G.testRun = true; // teleporting is for tests: such runs are never posted
     if (clear) G.nextRowZ = G.pz - 400; else spawnAhead();
   },
   get house() { const ex = landmark.doorExit(); return { ready: landmark.ready, slot: landmark.slot, side: landmark.side, distance: landmark.slotDistance(), door: landmark.door.angle, open: landmark.doorOpen, exit: ex && { position: ex.position.toArray(), forward: ex.forward.toArray() } }; },

@@ -153,6 +153,41 @@
     .ride-icon { font-size: 18px; line-height: 1; }
     .ride-track { width: 70px; height: 8px; border-radius: 9px; background: #ffffff30; overflow: hidden; }
     #ride-bar { height: 100%; width: 100%; background: linear-gradient(90deg, #1fd1ff, #ffd23f); border-radius: 9px; }
+    .menu-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; pointer-events: auto; }
+    #scores, #name-dialog { justify-content: flex-start; overflow-y: auto; padding-top: max(24px, env(safe-area-inset-top)); z-index: 4;
+      background: radial-gradient(120% 60% at 50% 0%, #4a2a7a 0%, transparent 60%), linear-gradient(180deg, #1d1446, #0b0a1f); }
+    .tabs { display: flex; gap: 6px; background: #ffffff14; border-radius: 999px; padding: 4px; }
+    .tab { border: 0; border-radius: 999px; padding: 8px 18px; background: transparent; color: #fff; font: 800 14px system-ui, sans-serif; cursor: pointer; }
+    .tab.on { background: #ffd23f; color: #3b2400; }
+    .sc-list { width: min(460px, 100%); display: flex; flex-direction: column; gap: 6px; }
+    .sc-row { display: grid; grid-template-columns: 34px 34px 1fr auto; align-items: center; gap: 10px; text-align: left; padding: 8px 12px; border-radius: 14px;
+      background: linear-gradient(180deg, #3a2a63, #1b1640); border: 2px solid #ffffff1c; }
+    .sc-row.me { border-color: #36d26b; }
+    .sc-row.first { border-color: #ffd23f; background: linear-gradient(180deg, #6a4a10, #3b2400); }
+    .sc-rank { font: 900 18px system-ui, sans-serif; color: #ffd23f; text-align: center; }
+    .sc-row img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; object-position: 50% 15%; background: #ffffff1c; }
+    .sc-name { font: 800 15px/1.2 system-ui, sans-serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sc-name small { display: block; font-weight: 600; font-size: 12px; opacity: .75; }
+    .sc-score { font: 900 18px system-ui, sans-serif; }
+    .sc-status { min-height: 20px; font: 700 14px system-ui, sans-serif; opacity: .85; }
+    .over-board { width: min(460px, 100%); font: 800 15px system-ui, sans-serif; }
+    .over-board .sc-row { padding: 5px 10px; }
+    .name-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+    .name-chips button { border: 2px solid #ffd23f80; background: #1b1640; color: #fff; border-radius: 999px; padding: 8px 14px; font: 800 15px system-ui, sans-serif; cursor: pointer; }
+    .name-chips button.on { background: #ffd23f; color: #3b2400; }
+    #name-input { width: min(300px, 80vw); padding: 12px 16px; border-radius: 14px; border: 2px solid #ffffff40; background: #0b0a1f; color: #fff; font: 800 18px system-ui, sans-serif; text-align: center; }
+    .name-why { min-height: 18px; color: #ff9a9a; font: 700 14px system-ui, sans-serif; }
+    #outfits { justify-content: flex-start; overflow-y: auto; padding-top: max(24px, env(safe-area-inset-top)); z-index: 4;
+      background: radial-gradient(120% 60% at 50% 0%, #4a2a7a 0%, transparent 60%), linear-gradient(180deg, #1d1446, #0b0a1f); }
+    .of-grid { width: min(460px, 100%); display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .of-card { border-radius: 16px; padding: 10px 6px; background: linear-gradient(180deg, #3a2a63, #1b1640); border: 2px solid #ffffff1c; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .of-card.on { border-color: #ffd23f; box-shadow: 0 0 0 3px #ffd23f40; }
+    .of-icon { font-size: 36px; line-height: 1; }
+    .of-name { font: 800 13px system-ui, sans-serif; text-align: center; }
+    .of-card button { border: 0; border-radius: 999px; padding: 6px 12px; font: 900 13px system-ui, sans-serif; cursor: pointer; background: #36d26b; color: #0c3a22; }
+    .of-card button.buy { background: #ffd23f; color: #3b2400; }
+    .of-card button.off { background: #ffffff30; color: #fff; }
+    .of-card button:disabled { opacity: .45; cursor: default; }
     #woof { position: fixed; z-index: 4; pointer-events: none; transform: translate(-50%, -100%); opacity: 0;
       font: 900 italic 18px system-ui, sans-serif; color: #3b2400; background: #fff6dc; border: 2px solid #3b2400; border-radius: 14px; padding: 3px 10px; }
     #woof::after { content: ''; position: absolute; left: 50%; bottom: -8px; border: 6px solid transparent; border-top-color: #3b2400; transform: translateX(-50%); }
@@ -189,7 +224,11 @@
 
   <div class="overlay" id="menu">
     <div class="title">HOLIDAY<br />RUSH</div>
-    <button class="missions-btn" id="missions-btn"><b>★ <span id="menu-stars">0</span></b> &nbsp;Missions</button>
+    <div class="menu-row">
+      <button class="missions-btn" id="missions-btn"><b>★ <span id="menu-stars">0</span></b> &nbsp;Missions</button>
+      <button class="missions-btn" id="scores-btn"><b>&#127942;</b> &nbsp;High Scores</button>
+      <button class="missions-btn" id="outfits-btn"><b>&#127913;</b> &nbsp;Outfits</button>
+    </div>
     <p class="subtitle intro">Run through the holidays: Halloween, Day of the Dead, Thanksgiving, Christmas and Easter. Dodge trains, jump barriers, slide under signs and collect candy.</p>
     <div class="choose">Choose your runner</div>
     <div class="picker-wrap">
@@ -224,9 +263,10 @@
     <div class="stat">Score <span id="final-score">0</span></div>
     <div class="stat">Candy <span id="final-coins">0</span></div>
     <div class="stat" style="font-size:16px">Best <span id="final-best">0</span></div>
+    <div class="over-board" id="over-board"></div>
     <div class="m-list" id="over-missions"></div>
     <button class="btn" id="again-btn">Play again</button>
-    <button class="btn secondary" id="over-missions-btn">Missions</button>
+    <div class="menu-row"><button class="btn secondary" id="over-missions-btn">Missions</button><button class="btn secondary" id="over-scores-btn">High Scores</button></div>
   </div>
 
   <div class="overlay hidden" id="missions">
@@ -236,6 +276,29 @@
     <div class="m-section">Holiday missions</div>
     <div class="m-holidays"></div>
     <button class="btn" id="missions-close">Back</button>
+  </div>
+  <div class="overlay hidden" id="scores">
+    <div class="m-head"><h2>HIGH SCORES</h2></div>
+    <div class="tabs"><button class="tab on" data-tab="all">All time</button><button class="tab" data-tab="week">This week</button></div>
+    <div class="sc-list" id="sc-list"></div>
+    <div class="sc-status" id="sc-status"></div>
+    <button class="btn" id="scores-close">Back</button>
+  </div>
+  <div class="overlay hidden" id="name-dialog">
+    <div class="m-head"><h2>YOUR NAME</h2></div>
+    <p class="subtitle">Pick a name for the high-score board. Fun names only, no real names!</p>
+    <div class="name-chips" id="name-chips"></div>
+    <input id="name-input" maxlength="12" autocomplete="off" autocapitalize="words" spellcheck="false" placeholder="or type your own" />
+    <div class="name-why" id="name-why"></div>
+    <button class="btn" id="name-save">Save</button>
+    <button class="btn secondary" id="name-skip">Not now</button>
+  </div>
+  <div class="overlay hidden" id="outfits">
+    <div class="m-head"><h2>OUTFITS</h2><div class="m-starpill"><b>★ <span class="m-stars">0</span></b></div></div>
+    <p class="subtitle" id="outfit-for">For L</p>
+    <div class="of-grid" id="of-grid"></div>
+    <p class="subtitle" style="font-size:13px;opacity:.8">Earn stars by finishing missions. Buy an outfit once, and any runner can wear it.</p>
+    <button class="btn" id="outfits-close">Back</button>
   </div>
   <div id="toast"></div>
   <div id="woof">Woof!</div>

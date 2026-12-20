@@ -127,6 +127,7 @@ export class Missions {
     return changed;
   }
   runEnd() { this.save(); }
+  spend(n) { if (this.stars < n) return false; this.stars -= n; this.save(); return true; }
 
   // ---------------------------------------------------------------- views
   dailyView() {

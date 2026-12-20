@@ -1,0 +1,36 @@
+rules_version = '2';
+// Holiday Rush high scores.
+// Anyone can read the boards. A device may only write its own entries (document id
+// "<its anonymous uid>_<runner>"), only with sensible values, and only to raise its score.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function board(col) {
+      return col == 'scores' || col.matches('week_[0-9]{4}_[0-9]{2}');
+    }
+    function valid(d) {
+      return d.keys().hasOnly(['name', 'score', 'character', 'holiday', 'coins', 'secs', 'uid', 'at'])
+        && d.name is string && d.name.size() >= 2 && d.name.size() <= 12
+        && d.score is int && d.score > 0 && d.score <= 300000
+        && d.coins is int && d.coins >= 0 && d.coins <= d.score
+        && (d.secs is int || d.secs is float) && d.secs > 0
+        // the fastest speed in the game is 36 m/s (41 m/s on a skateboard), so a score
+        // can't be much more than ~42 m for every second played
+        && d.score <= d.secs * 42 + 60
+        && d.character in ['L', 'Cruz', 'Miles', 'Hoka', 'Perro']
+        && d.holiday is string && d.holiday.size() <= 24
+        && d.uid == request.auth.uid
+        && d.at == request.time;
+    }
+    match /{col}/{entry} {
+      allow read: if board(col);
+      allow create: if board(col) && request.auth != null
+        && entry == request.auth.uid + '_' + request.resource.data.character
+        && valid(request.resource.data);
+      allow update: if board(col) && request.auth != null
+        && entry == request.auth.uid + '_' + request.resource.data.character
+        && valid(request.resource.data)
+        && request.resource.data.score > resource.data.score;
+      allow delete: if false;
+    }
+  }
+}
