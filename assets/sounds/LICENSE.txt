@@ -1,0 +1,4 @@
+perro-bark.mp3: four barks cut from "dog_bark_small.mp3" (high-pitched small-breed bark),
+Red Library Sound Effects Collection, digitized by Craig Smith (USC), released under
+CC0 1.0 Universal (public domain). Obtained from the Hugging Face dataset
+petdecoder/pet-decoder-audio-fixtures. Trimmed, faded and normalised for the game.

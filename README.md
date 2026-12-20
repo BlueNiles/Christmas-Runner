@@ -162,3 +162,20 @@ Hitboxes are unchanged. The Day of the Dead set is loaded and ready for that hol
   shows mid-run when one is finished.
 - Trains: Thanksgiving borrows the Halloween engine and pumpkin wagons; Easter uses the
   simple pastel box trains until its own Meshy set is made.
+
+## Version 10: Perro the chihuahua
+
+Perro was made in Meshy from a photo (picture via the image tool, then Image to 3D, Private
+licence). Meshy can't rig four-legged animals, so `tools/build_perro.mjs` gives him his own
+skeleton (hips, spine, neck, head, tail, four legs) with skin weights from where each vertex
+sits on his body, and four animations made in code: a gallop, an idle with a wagging tail,
+a stretched-out leap and a belly slide. He is a playable runner (the fifth card), and in
+`src/chaser.js` he guards the family house: when any other runner comes back out of the
+house, Perro runs out of the door after them, barking (a real small-dog bark from the
+public-domain Red Library collection, see `assets/sounds/LICENSE.txt`), follows their
+exact path a couple of metres behind, then gives up: he cuts across to the fence on the
+house's side, hops it, and trots back home along the sidewalk. He trots like a real dog
+(diagonal pairs of legs, lower legs folding as they swing) and is smaller when chasing
+than when you play as him. The
+character select is now a carousel showing three runners at a time (L, Cruz, Miles, Hoka,
+Perro). Miles's skateboard art (`assets/private/`) is kept out of the repository.

@@ -57,7 +57,7 @@ with sync_playwright() as p:
               const m = __game.measureHeight(); n++; if (__game.G.py < 0.01) lo = Math.min(lo, m.bottom);
               if (__game.model.clip === 'RunnerSlide' && __game.model.time > 0.3 && __game.model.time < 0.5) hold = Math.max(hold, m.height); }
             return {lowestFoot: lo, holdHeight: hold, frames: n, state: __game.G.state}; }""", pre)
-        check(f'slide ({label}) keeps feet on the ground and stays under signs', -0.05 < res['lowestFoot'] < 0.15 and 0.8 < res['holdHeight'] < 1.25, res)
+        check(f'slide ({label}) keeps feet on the ground and stays under signs', -0.05 < res['lowestFoot'] < 0.15 and (CHAR == 'Perro' or 0.8 < res['holdHeight'] < 1.25), res)
 
     # 3. train: head-on crash; side bump stumbles and bounces back
     fresh(); pg.evaluate("__game.testSpawn('train', __game.G.lane, 6)")

@@ -16,7 +16,9 @@ modules=[
  ('cruz','src/cruz.js',{'three':'three','./character.js':'character'}),
  ('landmark','src/landmark.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./holidays.js':'holidays'}),
  ('trains','src/trains.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader'}),
- ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./landmark.js':'landmark','./trains.js':'trains','./holidays.js':'holidays','./missions.js':'missions','./world.js':'world','./props.js':'props','./cruz.js':'cruz'}),
+ ('skateboard','src/skateboard.js',{'three':'three','./props.js':'props','three/addons/utils/BufferGeometryUtils.js':'geometry'}),
+ ('chaser','src/chaser.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader'}),
+ ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./landmark.js':'landmark','./trains.js':'trains','./skateboard.js':'skateboard','./chaser.js':'chaser','./holidays.js':'holidays','./missions.js':'missions','./world.js':'world','./props.js':'props','./cruz.js':'cruz'}),
 ]
 data=[]
 for name,path,deps in modules:
@@ -24,8 +26,14 @@ for name,path,deps in modules:
 models={'L':base64.b64encode((root/'assets/player.glb').read_bytes()).decode()}
 if (root/'assets/house.glb').exists(): models['House']=base64.b64encode((root/'assets/house.glb').read_bytes()).decode()
 if (root/'assets/hoka.glb').exists(): models['Hoka']=base64.b64encode((root/'assets/hoka.glb').read_bytes()).decode()
+if (root/'assets/perro.glb').exists(): models['Perro']=base64.b64encode((root/'assets/perro.glb').read_bytes()).decode()
+if (root/'assets/miles.glb').exists(): models['Miles']=base64.b64encode((root/'assets/miles.glb').read_bytes()).decode()
 if (root/'assets/cruz.glb').exists(): models['Cruz']=base64.b64encode((root/'assets/cruz.glb').read_bytes()).decode()
 for t in sorted((root/'assets/trains').glob('*.glb')): models['train-'+t.stem]=base64.b64encode(t.read_bytes()).decode()
+art=root/'assets/private/skateboard-art.webp'
+art_js=('globalThis.__runnerSkateArt='+json.dumps('data:image/webp;base64,'+base64.b64encode(art.read_bytes()).decode())+';') if art.exists() else ''
+bark=root/'assets/sounds/perro-bark.mp3'
+if bark.exists(): art_js+='globalThis.__runnerBarkURL='+json.dumps('data:audio/mpeg;base64,'+base64.b64encode(bark.read_bytes()).decode())+';'
 source=(root/'index.html').read_text()
 for img in sorted((root/'assets/portraits').glob('*.webp')):
  source=source.replace('assets/portraits/'+img.name,'data:image/webp;base64,'+base64.b64encode(img.read_bytes()).decode())
@@ -44,6 +52,7 @@ source=source[:source.index('  <script type="module">')]+"""<script>
   const models64 = """+json.dumps(models)+""";
   globalThis.__runnerPrivateModels = Object.fromEntries(Object.entries(models64).map(([k,v]) => [k, URL.createObjectURL(new Blob([from64(v)], {type:'model/gltf-binary'}))]));
   globalThis.__runnerPrivateModelURL = globalThis.__runnerPrivateModels.L;
+  """+art_js+"""
   const modules = """+json.dumps(data,separators=(',',':'))+""";
   const urls = {};
   for(const [name,b64,deps] of modules) {

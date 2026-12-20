@@ -75,8 +75,15 @@
     /* character select */
     .choose { font-size: 13px; font-weight: 900; letter-spacing: 3px; text-transform: uppercase; color: #ffcf70;
       text-shadow: 0 2px 0 rgba(0,0,0,.35); margin-top: 4px; }
-    .picker { display: flex; gap: clamp(8px, 2.5vw, 16px); justify-content: center; }
-    .pick { position: relative; width: clamp(96px, 27vw, 148px); padding: 0 0 10px; border-radius: 20px; cursor: pointer;
+    .picker-wrap { --cw: clamp(84px, 23vw, 136px); --gap: clamp(8px, 2.4vw, 14px); display: flex; align-items: center; gap: 4px; pointer-events: auto; }
+    .picker { display: flex; gap: var(--gap); width: calc(var(--cw) * 3 + var(--gap) * 2 + 8px); padding: 12px 4px 8px; scroll-padding-inline: 4px; box-sizing: border-box; overflow-x: auto; overflow-y: visible;
+      scroll-snap-type: x mandatory; scroll-behavior: smooth; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+    .picker::-webkit-scrollbar { display: none; }
+    .picker .pick { flex: 0 0 var(--cw); scroll-snap-align: start; }
+    .pick-arrow { flex: none; width: 34px; height: 54px; border-radius: 14px; border: 2px solid #ffffff30; background: #1b1640cc; color: #ffd23f;
+      font: 900 30px/1 system-ui, sans-serif; cursor: pointer; display: grid; place-items: center; padding: 0 0 4px; touch-action: manipulation; transition: opacity .2s; }
+    .pick-arrow:disabled { opacity: .25; cursor: default; }
+    .pick { position: relative; width: var(--cw); padding: 0 0 10px; border-radius: 20px; cursor: pointer;
       border: 2px solid #ffffff30; color: #fff; font: 900 17px system-ui, sans-serif; letter-spacing: .5px;
       background: radial-gradient(120% 70% at 50% 100%, #ff9a3c55 0%, transparent 60%),
                   linear-gradient(180deg, #3a2a63 0%, #1b1640 100%);
@@ -102,7 +109,7 @@
     .pick.loading::after { content: ''; border: 3px solid #3b2400; border-top-color: transparent; width: 14px; height: 14px; animation: spin .8s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
     .hint { font-size: 13px; opacity: .8; }
-    @media (max-height: 700px) { .title { font-size: clamp(34px, 7vw, 60px); } .subtitle.intro { display: none; } .pick { width: clamp(86px, 24vw, 120px); } }
+    @media (max-height: 700px) { .title { font-size: clamp(34px, 7vw, 60px); } .subtitle.intro { display: none; } .picker-wrap { --cw: clamp(80px, 22vw, 112px); } }
     .stat { font-size: 22px; font-weight: 800; }
     .stat span { color: #ffd23f; }
     .new-best { color: #ffd23f; font-weight: 900; font-size: 18px; animation: pulse 1s infinite; }
@@ -142,6 +149,11 @@
     #toast.show { transform:translateY(0); opacity:1; }
     #toast .t-check { background:#7dffa8; color:#0c3a22; border-radius:50%; width:22px; height:22px; display:grid; place-items:center; font-weight:900; flex:none; }
     #toast .t-stars { color:#ffd23f; font-weight:900; white-space:nowrap; }
+    #woof { position: fixed; z-index: 4; pointer-events: none; transform: translate(-50%, -100%); opacity: 0;
+      font: 900 italic 18px system-ui, sans-serif; color: #3b2400; background: #fff6dc; border: 2px solid #3b2400; border-radius: 14px; padding: 3px 10px; }
+    #woof::after { content: ''; position: absolute; left: 50%; bottom: -8px; border: 6px solid transparent; border-top-color: #3b2400; transform: translateX(-50%); }
+    #woof.show { animation: woof .7s ease-out forwards; }
+    @keyframes woof { 0% { opacity: 0; transform: translate(-50%, -80%) scale(.6) } 15% { opacity: 1; transform: translate(-50%, -100%) scale(1.08) } 70% { opacity: 1 } 100% { opacity: 0; transform: translate(-50%, -130%) scale(1) } }
     #flash { position: fixed; inset: 0; background: #ff2a2a; opacity: 0; pointer-events: none; z-index: 2; transition: opacity .25s; }
     #loading { position: fixed; bottom: 14px; left: 0; right: 0; text-align: center; font-size: 12px; opacity: .7; z-index: 4; }
   </style>
@@ -175,10 +187,16 @@
     <button class="missions-btn" id="missions-btn"><b>★ <span id="menu-stars">0</span></b> &nbsp;Missions</button>
     <p class="subtitle intro">Run through the holidays: Halloween, Day of the Dead, Thanksgiving, Christmas and Easter. Dodge trains, jump barriers, slide under signs and collect candy.</p>
     <div class="choose">Choose your runner</div>
-    <div class="picker" role="radiogroup" aria-label="Choose your runner">
+    <div class="picker-wrap">
+      <button class="pick-arrow" id="pick-prev" aria-label="Previous runners">&#8249;</button>
+      <div class="picker" id="picker" role="radiogroup" aria-label="Choose your runner">
       <button class="pick" data-character="L" role="radio" aria-label="L"><img src="assets/portraits/L.webp" alt=""><span class="pick-name">L</span></button>
       <button class="pick" data-character="Cruz" role="radio" aria-label="Cruz"><img src="assets/portraits/Cruz.webp" alt=""><span class="pick-name">Cruz</span></button>
+      <button class="pick" data-character="Miles" role="radio" aria-label="Miles"><img src="assets/portraits/Miles.webp" alt=""><span class="pick-name">Miles</span></button>
       <button class="pick" data-character="Hoka" role="radio" aria-label="Hoka"><img src="assets/portraits/Hoka.webp" alt=""><span class="pick-name">Hoka</span></button>
+      <button class="pick" data-character="Perro" role="radio" aria-label="Perro"><img src="assets/portraits/Perro.webp" alt=""><span class="pick-name">Perro</span></button>
+      </div>
+      <button class="pick-arrow" id="pick-next" aria-label="More runners">&#8250;</button>
     </div>
     <button class="btn" id="play-btn">Tap to play</button>
     <div class="keys">
@@ -215,6 +233,7 @@
     <button class="btn" id="missions-close">Back</button>
   </div>
   <div id="toast"></div>
+  <div id="woof">Woof!</div>
 
   <div id="loading">Loading…</div>
 

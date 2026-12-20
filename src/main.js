@@ -3,6 +3,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createSlideClip, createLandClip, skinnedBounds } from './character.js';
 import { Landmark, trainBlocksHouse, nearestSlot } from './landmark.js';
 import { TrainFleet } from './trains.js';
+import { attachSkateboard, addCapBrim } from './skateboard.js';
+import { Chaser, playBark, loadBark } from './chaser.js';
 import { Missions, renderMissions, renderOverMissions, toast } from './missions.js';
 import { World } from './world.js';
 import { holidayAt, holidayWeights, holidayPick, snowAt, HOLIDAY, HOLIDAYS, houseDistance } from './holidays.js';
@@ -21,7 +23,10 @@ const CONFIG = {
   characters: {
     L: { name: 'L', url: globalThis.__runnerPrivateModels?.L || globalThis.__runnerPrivateModelURL || 'assets/player.glb' },
     Cruz: { name: 'Cruz', url: globalThis.__runnerPrivateModels?.Cruz || 'assets/cruz.glb' },
+    Miles: { name: 'Miles', url: globalThis.__runnerPrivateModels?.Miles || 'assets/miles.glb' },
     Hoka: { name: 'Hoka', url: globalThis.__runnerPrivateModels?.Hoka || 'assets/hoka.glb' },
+    // Perro the chihuahua: shorter than the people (a cartoon-big chihuahua so he's easy to see)
+    Perro: { name: 'Perro', url: globalThis.__runnerPrivateModels?.Perro || 'assets/perro.glb', height: 1.3, touch: /(Leg|Hips|Spine|Head)$/ },
   },
   playerModelHeight: 1.75,        // model is auto-scaled to this height (metres)
   playerModelRotationY: Math.PI, // most generated models face +Z; the runner runs toward -Z
@@ -169,6 +174,10 @@ world.skipHouse = (z, side) => landmark.blocks(z, side);
 const trainModels = {};
 for (const [k, v] of Object.entries(globalThis.__runnerPrivateModels || {})) if (k.startsWith('train-')) trainModels[k.slice(6)] = v;
 const trains = new TrainFleet(scene, { width: TRAIN_W, height: TRAIN_H, models: trainModels });
+// Perro guards the family house: he chases whoever comes back out (unless you are Perro).
+const chaser = new Chaser(scene, { url: globalThis.__runnerPrivateModels?.Perro || 'assets/perro.glb', height: 0.8, fenceX: world.edgeX });
+let chaseClock = 0;
+let testTimeScale = 1; // test hook: slow motion
 const themeLabel = document.getElementById('season-hud');
 const seasonMeter = document.getElementById('season-progress');
 let seasonMix = -1, currentSeason = '', holiday = holidayAt(0), weights = holidayWeights(0);
@@ -357,6 +366,7 @@ function loadCharacter(id) {
     b.setAttribute('aria-checked', on);
     b.classList.toggle('loading', on && !characterCache.has(id));
   });
+  if (typeof showSelectedCard === 'function') showSelectedCard();
   if (characterCache.has(id)) { useCharacter(characterCache.get(id)); playGlbAction(G.state === 'menu' ? 'idle' : 'run'); finishModelLoad('ready'); return; }
   modelStatus = 'loading';
   playButton.disabled = true;
@@ -376,7 +386,7 @@ function loadCharacter(id) {
       inner.add(model);
       let bb = new THREE.Box3().setFromObject(model);
       const size = bb.getSize(new THREE.Vector3());
-      model.scale.setScalar(CONFIG.playerModelHeight / (size.y || 1));
+      model.scale.setScalar((CONFIG.characters[id].height || CONFIG.playerModelHeight) / (size.y || 1));
       bb = new THREE.Box3().setFromObject(model);
       const c = bb.getCenter(new THREE.Vector3());
       model.position.set(-c.x, -bb.min.y, -c.z);
@@ -426,7 +436,8 @@ function loadCharacter(id) {
       model.traverse((o) => {
         if (!o.isSkinnedMesh) return;
         const bones = o.skeleton.bones, si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
-        const touchy = new Set(bones.map((b, i) => (/(Foot|ToeBase|Toe_End|Hand|Hips)/.test(b.name) ? i : -1)).filter((i) => i >= 0));
+        const touchRe = CONFIG.characters[id].touch || /(Foot|ToeBase|Toe_End|Hand|Hips)/;
+        const touchy = new Set(bones.map((b, i) => (touchRe.test(b.name) ? i : -1)).filter((i) => i >= 0));
         const cand = [];
         for (let i = 0; i < si.count; i++) {
           let best = 0, bi = -1;
@@ -464,12 +475,45 @@ function characterExtras(id, rec) {
   if (extra) extra(rec);
 }
 const CHARACTER_EXTRAS = {
+  Miles(rec) {
+    rec.brim = addCapBrim(rec);
+    rec.board = attachSkateboard(rec, rec.actions.run?.getClip());
+  },
   Cruz(rec) {
     rec.watch = addWatch(rec.model);
     rec.flutter = addShirtFlutter(rec.model, cruzRegions(rec.model));
     console.info('[runner] Cruz extras: watch triangles', rec.watch?.painted, 'flutter vertices', rec.flutter.flutterVerts);
   },
 };
+// Character carousel: three cards at a time; arrows or a swipe show the next ones.
+const picker = document.getElementById('picker');
+const pickPrev = document.getElementById('pick-prev'), pickNext = document.getElementById('pick-next');
+function updatePickArrows() {
+  if (!picker) return;
+  pickPrev.disabled = picker.scrollLeft < 4;
+  pickNext.disabled = picker.scrollLeft + picker.clientWidth > picker.scrollWidth - 4;
+}
+function scrollPicker(dir) {
+  const card = picker.querySelector('.pick');
+  const step = card ? card.getBoundingClientRect().width + parseFloat(getComputedStyle(picker).columnGap || 0) : picker.clientWidth / 3;
+  picker.scrollBy({ left: dir * step, behavior: 'smooth' });
+}
+function showSelectedCard() {
+  const sel = picker?.querySelector('.pick.selected');
+  if (!sel) return;
+  const l = sel.offsetLeft - picker.offsetLeft, r = l + sel.offsetWidth;
+  if (l < picker.scrollLeft) picker.scrollTo({ left: l, behavior: 'smooth' });
+  else if (r > picker.scrollLeft + picker.clientWidth) picker.scrollTo({ left: r - picker.clientWidth, behavior: 'smooth' });
+}
+if (picker) {
+  for (const [b, d] of [[pickPrev, -1], [pickNext, 1]]) {
+    b.addEventListener('pointerdown', (e) => e.stopPropagation());
+    b.addEventListener('click', (e) => { e.stopPropagation(); scrollPicker(d); });
+  }
+  picker.addEventListener('scroll', updatePickArrows, { passive: true });
+  window.addEventListener('resize', updatePickArrows);
+  requestAnimationFrame(() => { showSelectedCard(); updatePickArrows(); });
+}
 document.querySelectorAll('[data-character]').forEach((b) => b.addEventListener('click', (e) => {
   e.stopPropagation();
   if (b.dataset.character !== characterId || modelStatus !== 'loading') loadCharacter(b.dataset.character);
@@ -500,7 +544,7 @@ function playGlbAction(name) {
 let actx = null;
 function ensureAudio() {
   try {
-    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    if (!actx) { actx = new (window.AudioContext || window.webkitAudioContext)(); loadBark(actx, globalThis.__runnerBarkURL || 'assets/sounds/perro-bark.mp3'); }
     if (actx.state === 'suspended') actx.resume();
   } catch {
     actx = null;
@@ -600,7 +644,7 @@ function resetGame() {
   setSeason(0,true);
   landmark.reset(0);
   landmark.manual = false;
-  HR.phase = ''; HR.slot = -1; HR.ease = 0;
+  HR.phase = ''; HR.slot = -1; HR.ease = 0; chaser.stop();
   runner.root.visible = true; contactShadow.visible = true;
   runner.root.rotation.set(0, 0, 0);
   runner.root.position.set(0, 0, 0);
@@ -959,7 +1003,7 @@ document.getElementById('resume-btn').addEventListener('click', (e) => { e.stopP
 document.getElementById('quit-btn').addEventListener('click', (e) => { e.stopPropagation(); quitToMenu(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
 
-ui.menu.addEventListener('click', startGame);
+ui.menu.addEventListener('click', (e) => { if (e.target.closest?.('.picker-wrap')) return; startGame(); });
 ui.over.addEventListener('click', () => {
   if (performance.now() - G.overAt > 400) startGame();
 });
@@ -1171,6 +1215,7 @@ function updateHouseRun(dt) {
     if (HR.t > 0.35) {
       runner.root.visible = true; contactShadow.visible = true;
       G.px = HR.exit.x; G.pz = HR.exit.z;
+      if (characterId !== 'Perro' && chaser.start(chaseClock, { door: { inside: HR.inside.clone(), exit: HR.exit.clone() }, side: HR.side })) HR.chased = true;
       const lx = laneX(HR.lane);
       HR.phase = 'out'; HR.u = 0;
       HR.path = { x: [G.px, lx, lx], z: [G.pz, doorZ, doorZ - 9] };
@@ -1201,6 +1246,19 @@ function endHouseRun() {
   onHolidayReached?.(holidayAt(-G.pz + 30));
 }
 let onHolidayReached = null;
+const woofEl = document.getElementById('woof');
+const _woofV = new THREE.Vector3();
+chaser.onBark = (pos) => {
+  loadBark(actx, globalThis.__runnerBarkURL || 'assets/sounds/perro-bark.mp3');
+  playBark(actx);
+  if (!woofEl) return;
+  _woofV.set(pos.x, pos.y + 0.95, pos.z).project(camera);
+  if (_woofV.z > 1 || Math.abs(_woofV.x) > 1.1 || Math.abs(_woofV.y) > 1.1) return;
+  woofEl.style.left = ((_woofV.x + 1) / 2 * innerWidth) + 'px';
+  woofEl.style.top = ((1 - _woofV.y) / 2 * innerHeight) + 'px';
+  woofEl.textContent = ['Woof!', 'Yip!', 'Arf!', 'Yip yip!'][Math.floor(Math.random() * 4)];
+  woofEl.classList.remove('show'); void woofEl.offsetWidth; woofEl.classList.add('show');
+};
 function showHolidayCard(name, color) {
   if (!ui.card) return;
   ui.card.querySelector('.hc-name').textContent = name;
@@ -1366,7 +1424,7 @@ const timer = new THREE.Timer();
 function frame(timestamp) {
   timer.update(timestamp);
   const raw = timer.getDelta();
-  const dt = Math.min(raw, 0.1);
+  const dt = Math.min(raw, 0.1) * testTimeScale;
   if (raw > 0 && raw < 0.25) renderAvg = renderAvg * 0.95 + raw * 1000 * 0.05;
   qualityClock += dt;
   if (qualityClock >= 1.5) {
@@ -1389,6 +1447,11 @@ function frame(timestamp) {
   const t = timer.getElapsed();
   if (G.state === 'paused') { renderer.render(scene, camera); requestAnimationFrame(frame); return; }
 
+  if (G.state === 'house' || G.state === 'playing') {
+    chaseClock += dt;
+    chaser.record(chaseClock, G.px, G.py, G.pz);
+    chaser.update(dt, chaseClock, G.speed, G.pz);
+  }
   if (G.state === 'house') updateHouseRun(Math.min(dt, 0.05));
   else if (G.state === 'playing') { const steps=Math.max(1,Math.ceil(dt/(1/60))); for(let i=0;i<steps && G.state==='playing';i++)updatePlaying(dt/steps); }
   else if (G.state === 'crashed') {
@@ -1418,6 +1481,9 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   get trains() { return { ready: trains.ready, cars: trains.stats() }; },
   get missions() { return { stars: missions.stars, daily: missions.dailyView(), holiday: missions.holidayView().map((h) => [h.id, h.done]) }; },
   openMissions() { openMissions(); }, missionsEvent(ev, data) { return missions.event(ev, data); }, closeMissions() { closeMissions(); },
+  testSkateboard() { if (glb && !glb.board) glb.board = attachSkateboard(glb, glb.actions.run?.getClip()); return !!glb?.board; },
+  set timeScale(v) { testTimeScale = v; },
+  get chaser() { return { ready: chaser.ready, active: chaser.active, visible: chaser.root.visible, pos: chaser.root.position.toArray(), trail: chaser.trail.length, phase: chaser.ret?.phase || (chaser.active ? 'chase' : ''), yaw: chaser.root.rotation.y }; },
   get houseRun() { return { phase: HR.phase, slot: HR.slot, next: HR.nextName, visible: runner.root.visible, x: G.px, z: G.pz, state: G.state }; },
   get model() { return {character: characterId, watch: !!glb?.watch, flutterVerts: glb?.flutter?.flutterVerts ?? 0, wind: glb?.windNow ?? 0, status: modelStatus, clip: glb?.current?.getClip().name, actions: Object.keys(glb?.actions || {}), scale: glb?.pivot.scale.y, time: glb?.current?.time}; },
   get season(){return {name:currentSeason,mix:seasonMix,holiday:holiday.f<0.5?holiday.cur:holiday.next,from:holiday.cur,next:holiday.next,blend:holiday.f,n:holiday.n}}, get performance(){return {ratio:renderRatio,frameMs:renderAvg,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,programs:renderer.info.programs?.length,freeCandy:COIN_CAP-coinSlots.candy.length,freeCanes:COIN_CAP-coinSlots.cane.length,coinsOut:Object.fromEntries(Object.entries(coinSlots).map(([k,v])=>[k,v.length])),pooled:[...pools.values()].reduce((a,l)=>a+l.length,0)}},
@@ -1444,7 +1510,7 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
     G.pz = -d; G.nextRowZ = G.pz - 40; G.laneEnd = [Infinity, Infinity, Infinity];
     for (let i = 0; i < NUM_TILES; i++) { tileZ[i] = Math.round(G.pz / TILE_LEN) * TILE_LEN + TILE_LEN - i * TILE_LEN; world.layoutTile(i, tileZ[i]); }
     landmark.reset(G.pz);
-    HR.slot = -1; HR.phase = ''; HR.ease = 0; landmark.manual = false;
+    HR.slot = -1; HR.phase = ''; HR.ease = 0; landmark.manual = false; chaser.stop();
     if (clear) G.nextRowZ = G.pz - 400; else spawnAhead();
   },
   get house() { const ex = landmark.doorExit(); return { ready: landmark.ready, slot: landmark.slot, side: landmark.side, distance: landmark.slotDistance(), door: landmark.door.angle, open: landmark.doorOpen, exit: ex && { position: ex.position.toArray(), forward: ex.forward.toArray() } }; },
