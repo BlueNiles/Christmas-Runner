@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createSlideClip, createLandClip, skinnedBounds } from './character.js';
 import { Landmark, trainBlocksHouse } from './landmark.js';
+import { TrainFleet } from './trains.js';
 import { World, SEASON, seasonAt, seasonName } from './world.js';
 import * as P from './props.js';
 import { addWatch, addShirtFlutter, updateShirtFlutter, cruzRegions } from './cruz.js';
@@ -160,6 +161,9 @@ for (let i = 0; i < NUM_TILES; i++) tileZ.push(0);
 // The family's own house (private asset) stands on the street as a landmark.
 const landmark = new Landmark(scene, { url: globalThis.__runnerPrivateModels?.House || 'assets/house.glb', frontX: world.edgeX + 6, pathMat: world.pathMat });
 world.skipHouse = (z, side) => landmark.blocks(z, side);
+const trainModels = {};
+for (const [k, v] of Object.entries(globalThis.__runnerPrivateModels || {})) if (k.startsWith('train-')) trainModels[k.slice(6)] = v;
+const trains = new TrainFleet(scene, { width: TRAIN_W, height: TRAIN_H, models: trainModels });
 const themeLabel = document.getElementById('season-hud');
 const seasonMeter = document.getElementById('season-progress');
 let seasonMix = -1, currentSeason = '';
@@ -220,6 +224,9 @@ function makeTrain(L, withRamp, moving, theme) {
   body.geometry = cached('tb' + L, () => P.trainBodyGeo(L));
   body.material = pick(theme === 'christmas' ? MAT.trainsChristmas : MAT.trainsHalloween);
   detail.geometry = cached(`td${L}${theme}${moving}`, () => P.trainDetailGeo(L, theme, moving));
+  // The Meshy trains when they have loaded; the simple box trains until then.
+  const fancy = trains.build(g, L, moving, theme);
+  body.visible = detail.visible = !fancy;
   ramp.visible = withRamp;
   return g;
 }
@@ -1167,6 +1174,7 @@ function frame(timestamp) {
   setSeason(-G.pz);
   world.update(t, dt, camera, G.pz, seasonMix, pixelScale);
   landmark.update(Math.min(dt, 0.05), G.pz, seasonMix);
+  trains.sync();
   updateHud();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -1178,6 +1186,7 @@ requestAnimationFrame(frame);
 
 // Small debug handle (handy for testing in the console)
 window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFIG,
+  get trains() { return { ready: trains.ready, cars: trains.stats() }; },
   get model() { return {character: characterId, watch: !!glb?.watch, flutterVerts: glb?.flutter?.flutterVerts ?? 0, wind: glb?.windNow ?? 0, status: modelStatus, clip: glb?.current?.getClip().name, actions: Object.keys(glb?.actions || {}), scale: glb?.pivot.scale.y, time: glb?.current?.time}; },
   get season(){return {name:currentSeason,mix:seasonMix}}, get performance(){return {ratio:renderRatio,frameMs:renderAvg,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,programs:renderer.info.programs?.length,freeCandy:COIN_CAP-coinSlots.candy.length,freeCanes:COIN_CAP-coinSlots.cane.length,pooled:[...pools.values()].reduce((a,l)=>a+l.length,0)}},
   testCandy(lane, dz) { for (let i = 0; i < 5; i++) addCoin(laneX(lane), 1.0, G.pz - dz - i * 2.2); return coins.length; },

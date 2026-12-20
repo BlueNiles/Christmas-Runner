@@ -133,3 +133,14 @@ Upstream: https://github.com/AmineDehane/subway-surfers (commit 50c8933bc448f49c
   Mixamo skeleton export with Running/Idle/Jump) is a third selectable runner.
 - `tools/build_hoka.mjs` applies the same face fix as Cruz (head and chin follow the Head bone
   rigidly, no "soggy" face on jumps) and optimises to 1.7 MB.
+
+## Version 7: holiday trains
+
+Nine trains made in Meshy from our own concept pictures (Private licence): an engine,
+a coach and a freight car each for Halloween, Day of the Dead and Christmas, in
+`assets/trains/`. Each car was rebuilt at about 3,000 triangles with its colours baked
+from the full-detail model (`tools/train_lowpoly.mjs`, then `tools/train_bake.py`),
+about 200 KB per car. `src/trains.js` draws every car type as one instanced mesh, so
+all trains on screen cost at most one draw call per car type. Moving trains lead with
+an engine; parked trains are coaches and freight cars, sometimes with an engine.
+Hitboxes are unchanged. The Day of the Dead set is loaded and ready for that holiday.

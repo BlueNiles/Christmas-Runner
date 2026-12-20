@@ -13,7 +13,8 @@ modules=[
  ('world','src/world.js',{'three':'three','./props.js':'props'}),
  ('cruz','src/cruz.js',{'three':'three','./character.js':'character'}),
  ('landmark','src/landmark.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader'}),
- ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./landmark.js':'landmark','./world.js':'world','./props.js':'props','./cruz.js':'cruz'}),
+ ('trains','src/trains.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader'}),
+ ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./landmark.js':'landmark','./trains.js':'trains','./world.js':'world','./props.js':'props','./cruz.js':'cruz'}),
 ]
 data=[]
 for name,path,deps in modules:
@@ -22,6 +23,7 @@ models={'L':base64.b64encode((root/'assets/player.glb').read_bytes()).decode()}
 if (root/'assets/house.glb').exists(): models['House']=base64.b64encode((root/'assets/house.glb').read_bytes()).decode()
 if (root/'assets/hoka.glb').exists(): models['Hoka']=base64.b64encode((root/'assets/hoka.glb').read_bytes()).decode()
 if (root/'assets/cruz.glb').exists(): models['Cruz']=base64.b64encode((root/'assets/cruz.glb').read_bytes()).decode()
+for t in sorted((root/'assets/trains').glob('*.glb')): models['train-'+t.stem]=base64.b64encode(t.read_bytes()).decode()
 source=(root/'index.html').read_text()
 for img in sorted((root/'assets/portraits').glob('*.webp')):
  source=source.replace('assets/portraits/'+img.name,'data:image/webp;base64,'+base64.b64encode(img.read_bytes()).decode())
