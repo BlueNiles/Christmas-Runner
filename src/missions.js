@@ -179,7 +179,7 @@ function nextToast(el) {
   const m = queue.shift();
   if (!m) { showing = false; return; }
   showing = true;
-  el.innerHTML = `<span class="t-check">\u2713</span><span class="t-text">${esc(m.text)}</span><span class="t-stars">+${m.stars} \u2605</span>`;
+  el.innerHTML = `<span class="t-check">\u2713</span><span class="t-text">${esc(m.text)}</span>${m.stars ? `<span class="t-stars">+${m.stars} \u2605</span>` : ''}`;
   el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
   setTimeout(() => { el.classList.remove('show'); setTimeout(() => nextToast(el), 250); }, 2400);
 }

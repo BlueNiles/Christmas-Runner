@@ -661,6 +661,42 @@ const obstacles = [];
 const coins = [];
 ui.best.textContent = `BEST ${G.best}`;
 
+// ---------------------------------------------------------------- start at a holiday you've reached
+const REACH_KEY = 'holidayRushReached', START_KEY = 'holidayRushStart';
+const startPick = {
+  reached: (() => { try { return new Set(JSON.parse(localStorage.getItem(REACH_KEY)) || [0]); } catch { return new Set([0]); } })(),
+  index: (() => { const v = +localStorage.getItem(START_KEY); return Number.isInteger(v) && v >= 0 && v < HOLIDAYS.length ? v : 0; })(),
+};
+if (!startPick.reached.has(startPick.index)) startPick.index = 0;
+function markReached(i) {
+  if (startPick.reached.has(i)) return;
+  startPick.reached.add(i);
+  try { localStorage.setItem(REACH_KEY, JSON.stringify([...startPick.reached])); } catch { /* private mode */ }
+  renderStartPicker();
+  toast(toastEl, { text: `${HOLIDAYS[i].name} unlocked! Start there from the menu next time.` });
+}
+function renderStartPicker() {
+  const el = document.getElementById('start-holiday');
+  if (!el) return;
+  const icons = ['\u{1F383}', '\u{1F480}', '\u{1F983}', '\u{1F384}', '\u{1F430}'];
+  el.innerHTML = HOLIDAYS.map((h, i) => {
+    const open = startPick.reached.has(i), on = i === startPick.index;
+    return `<button class="sh${on ? ' on' : ''}" data-i="${i}" ${open ? '' : 'disabled'} aria-pressed="${on}" title="${open ? 'Start in ' + h.name : 'Reach ' + h.name + ' to start there'}">` +
+      `<span class="sh-i">${open ? icons[i] : '\u{1F512}'}</span><span class="sh-n">${h.name.replace('Day of the Dead', 'Day of the Dead').replace('Thanksgiving', 'Thanks-giving')}</span></button>`;
+  }).join('');
+  document.getElementById('start-wrap')?.classList.toggle('hidden', startPick.reached.size < 2);
+}
+document.getElementById('start-holiday')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const b = e.target.closest('button[data-i]');
+  if (!b || b.disabled) return;
+  startPick.index = +b.dataset.i;
+  try { localStorage.setItem(START_KEY, String(startPick.index)); } catch { /* private mode */ }
+  renderStartPicker();
+});
+document.getElementById('start-holiday')?.addEventListener('pointerdown', (e) => e.stopPropagation());
+renderStartPicker();
+
 function resetGame() {
   for (const o of obstacles) release(o.poolKind, o.mesh);
   obstacles.length = 0;
@@ -672,18 +708,21 @@ function resetGame() {
     crashTimer: 0, shake: 0, phase: 0, coins: 0, score: 0, nextRowZ: -45,
     laneEnd: [Infinity, Infinity, Infinity],
   });
+  // start at the beginning of the chosen holiday; the score counts from here
+  G.startD = startPick.index * HOLIDAY.length;
+  G.pz = -G.startD; G.nextRowZ = G.pz - 45;
   for (let i = 0; i < NUM_TILES; i++) {
-    tileZ[i] = TILE_LEN - i * TILE_LEN;
+    tileZ[i] = Math.round(G.pz / TILE_LEN) * TILE_LEN + TILE_LEN - i * TILE_LEN;
     world.layoutTile(i, tileZ[i]);
   }
-  setSeason(0,true);
-  landmark.reset(0);
+  setSeason(G.startD, true);
+  landmark.reset(G.pz);
   landmark.manual = false;
   HR.phase = ''; HR.slot = -1; HR.ease = 0; chaser.stop(); G.caught = false;
-  if (G.ride > 0) endRide(); G.ride = 0; G.safe = 0; pickups.clear(); lastPickupD = 0; G.runSecs = 0; G.testRun = false;
+  if (G.ride > 0) endRide(); G.ride = 0; G.safe = 0; pickups.clear(); lastPickupD = G.startD; G.runSecs = 0; G.testRun = false;
   runner.root.visible = true; contactShadow.visible = true;
   runner.root.rotation.set(0, 0, 0);
-  runner.root.position.set(0, 0, 0);
+  runner.root.position.set(0, 0, G.pz);
   runner.body.scale.set(1, 1, 1);
   if (glb) glb.pivot.scale.set(1, 1, 1);
   playGlbAction('run');
@@ -1322,7 +1361,7 @@ function updatePlaying(dt) {
     if (o.type === 'low') missions.event('clearLow', { holiday: o.theme });
     else if (o.type === 'high') missions.event('clearHigh', { holiday: o.theme });
   }
-  G.score = Math.floor(-G.pz);
+  G.score = Math.max(0, Math.floor(-G.pz - (G.startD || 0)));
   missions.event('distance', { value: G.score });
   maybeStartHouseRun();
   spawnAhead();
@@ -1424,7 +1463,7 @@ function updateHouseRun(dt) {
       flash(0.25);
     }
   }
-  G.score = Math.max(G.score, Math.floor(-G.pz));
+  G.score = Math.max(G.score, Math.floor(-G.pz - (G.startD || 0)));
   recycle();
 }
 function endHouseRun() {
@@ -1445,6 +1484,7 @@ function endHouseRun() {
   G.nextRowZ = Math.min(G.nextRowZ, G.pz - 45);
   missions.event('house', { from: HR.from });
   onHolidayReached?.(holidayAt(-G.pz + 30));
+  markReached(holidayAt(-G.pz + 30).n % HOLIDAYS.length);
 }
 let onHolidayReached = null;
 const woofEl = document.getElementById('woof');
@@ -1710,6 +1750,8 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   texInfo() { const out = []; glb?.model.traverse((o) => { if (o.isMesh) out.push({ name: o.name, canvas: !!o.material.map?.isCanvasTexture, off: o.material.map?.offset.toArray(), rep: o.material.map?.repeat.toArray(), uvNorm: o.geometry.attributes.uv?.normalized, uvType: o.geometry.attributes.uv?.array.constructor.name }); }); return out; },
   watchInfo() { if (!glb?.watch) return null; const b = glb.model.getObjectByName(glb.watch.side + 'Hand'); const p = b.getWorldPosition(new THREE.Vector3()); return { pos: [p.x - G.px, p.y - G.py, p.z - G.pz], painted: glb.watch.painted, side: glb.watch.side }; },
   // Jump straight to a distance (tests/preview only): clears the track ahead and rebuilds tiles.
+  testStartAt(i) { startPick.reached.add(i); startPick.index = i; renderStartPicker(); },
+  get startInfo() { return { reached: [...startPick.reached], index: startPick.index, startD: G.startD }; },
   teleport(d, clear = false) {
     for (const o of obstacles) release(o.poolKind, o.mesh);
     obstacles.length = 0;
