@@ -10,11 +10,13 @@ modules=[
  ('loader','vendor/three/addons/loaders/GLTFLoader.js',{'three':'three','../utils/BufferGeometryUtils.js':'geometry','../utils/SkeletonUtils.js':'skeleton'}),
  ('character','src/character.js',{'three':'three'}),
  ('props','src/props.js',{'three':'three','three/addons/utils/BufferGeometryUtils.js':'geometry'}),
- ('world','src/world.js',{'three':'three','./props.js':'props'}),
+ ('holidays','src/holidays.js',{}),
+ ('missions','src/missions.js',{'./holidays.js':'holidays'}),
+ ('world','src/world.js',{'three':'three','./props.js':'props','./holidays.js':'holidays'}),
  ('cruz','src/cruz.js',{'three':'three','./character.js':'character'}),
- ('landmark','src/landmark.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader'}),
+ ('landmark','src/landmark.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./holidays.js':'holidays'}),
  ('trains','src/trains.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader'}),
- ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./landmark.js':'landmark','./trains.js':'trains','./world.js':'world','./props.js':'props','./cruz.js':'cruz'}),
+ ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./landmark.js':'landmark','./trains.js':'trains','./holidays.js':'holidays','./missions.js':'missions','./world.js':'world','./props.js':'props','./cruz.js':'cruz'}),
 ]
 data=[]
 for name,path,deps in modules:

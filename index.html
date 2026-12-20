@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#9fd8ff" />
-  <title>Holiday Rush – Halloween to Christmas</title>
+  <title>Holiday Rush</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='44' fill='%23ffc61a' stroke='%23d18a00' stroke-width='8'/%3E%3C/svg%3E" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -36,6 +36,12 @@
     #season-hud { font-size: 15px; color: #ffcf70; }
     #season-hud[data-season="Christmas"] { color: #d1f6ff; }
     .season-track { height: 4px; border-radius: 9px; background: #ffffff35; overflow: hidden; width: 118px; }
+    #holiday-card { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; pointer-events:none; opacity:0; z-index:6; --hc:#ffcf70; }
+    #holiday-card .hc-sub { font: 800 16px/1 system-ui, sans-serif; letter-spacing:.3em; color:#fff; text-shadow:0 2px 10px #0008; }
+    #holiday-card .hc-name { margin-top:10px; font: 900 clamp(34px, 9vw, 64px)/1.05 system-ui, sans-serif; color:var(--hc); text-align:center; padding:0 16px;
+      text-shadow: 0 4px 0 #0005, 0 0 30px color-mix(in srgb, var(--hc) 60%, transparent); }
+    #holiday-card.show { animation: hc 2.3s ease forwards; }
+    @keyframes hc { 0% { opacity:0; transform:scale(.7) } 14% { opacity:1; transform:scale(1.06) } 22% { transform:scale(1) } 80% { opacity:1 } 100% { opacity:0; transform:scale(1.04) } }
     #season-progress { height:100%; width:0; background:#b9f3d7; }
     #best-hud { font-size: 13px; padding: 5px 12px; opacity: .85; }
     .top-row { display: flex; gap: 8px; align-items: center; }
@@ -101,6 +107,41 @@
     .stat span { color: #ffd23f; }
     .new-best { color: #ffd23f; font-weight: 900; font-size: 18px; animation: pulse 1s infinite; }
 
+    /* missions */
+    .missions-btn { pointer-events:auto; border:2px solid #ffd23f80; background:#1b1640cc; color:#fff; border-radius:999px; padding:8px 18px;
+      font:900 15px system-ui, sans-serif; letter-spacing:.5px; cursor:pointer; box-shadow:0 4px 0 #0b0a1f; touch-action:manipulation; }
+    .missions-btn b { color:#ffd23f; }
+    #missions { justify-content:flex-start; overflow-y:auto; padding-top:max(24px, env(safe-area-inset-top)); z-index:4;
+      background: radial-gradient(120% 60% at 50% 0%, #4a2a7a 0%, transparent 60%), linear-gradient(180deg, #1d1446, #0b0a1f); }
+    .m-head { display:flex; align-items:center; gap:12px; }
+    .m-head h2 { font:900 italic 34px/1 system-ui, sans-serif; color:#ffd23f; text-shadow:0 4px 0 #e2541b; }
+    .m-starpill { background:#1b1640cc; border-radius:999px; padding:6px 14px; font:900 18px system-ui, sans-serif; }
+    .m-starpill b { color:#ffd23f; }
+    .m-section { font:900 12px system-ui, sans-serif; letter-spacing:3px; color:#ffcf70; text-transform:uppercase; margin-top:6px; }
+    .m-list { width:min(460px, 100%); display:flex; flex-direction:column; gap:8px; }
+    .mission { display:grid; grid-template-columns:1fr auto; grid-template-rows:auto auto; gap:6px 10px; align-items:center; text-align:left;
+      background:linear-gradient(180deg, #3a2a63, #1b1640); border:2px solid #ffffff22; border-radius:14px; padding:10px 14px; }
+    .mission .m-text { font:800 15px/1.25 system-ui, sans-serif; }
+    .mission .m-count { grid-row:1 / span 2; grid-column:2; font:900 14px system-ui, sans-serif; color:#ffd23f; min-width:44px; text-align:right; }
+    .mission .m-bar { height:6px; border-radius:9px; background:#ffffff25; overflow:hidden; }
+    .mission .m-bar div { height:100%; background:linear-gradient(90deg, #ffd23f, #36d26b); border-radius:9px; }
+    .mission.done { border-color:#36d26b; background:linear-gradient(180deg, #1f5a3a, #143a28); }
+    .mission.done .m-count { color:#7dffa8; font-size:20px; }
+    .m-holidays { width:min(460px, 100%); display:flex; flex-direction:column; gap:12px; }
+    .m-holiday { border-radius:16px; padding:10px; background:#00000030; border:2px solid color-mix(in srgb, var(--hc) 45%, transparent); display:flex; flex-direction:column; gap:6px; }
+    .m-holiday.now { box-shadow:0 0 0 3px color-mix(in srgb, var(--hc) 35%, transparent); }
+    .m-hname { font:900 17px system-ui, sans-serif; color:var(--hc); text-align:left; display:flex; justify-content:space-between; }
+    .m-hname span { font-size:13px; color:#fff; opacity:.85; }
+    .m-holiday .mission { padding:7px 12px; }
+    .m-holiday .mission:not(.current):not(.done) { opacity:.55; }
+    #over-missions { margin-top:2px; }
+    #over-missions .mission { padding:7px 12px; }
+    #toast { position:fixed; top:calc(max(12px, env(safe-area-inset-top)) + 58px); left:0; right:0; margin:0 auto; width:max-content; z-index:5; display:flex; gap:10px; align-items:center;
+      transform:translateY(-20px); opacity:0; pointer-events:none; background:linear-gradient(180deg, #1f7a4d, #145a38); border:2px solid #7dffa8;
+      border-radius:999px; padding:8px 16px; font:800 14px system-ui, sans-serif; box-shadow:0 6px 18px #0006; max-width:92vw; transition:transform .25s, opacity .25s; }
+    #toast.show { transform:translateY(0); opacity:1; }
+    #toast .t-check { background:#7dffa8; color:#0c3a22; border-radius:50%; width:22px; height:22px; display:grid; place-items:center; font-weight:900; flex:none; }
+    #toast .t-stars { color:#ffd23f; font-weight:900; white-space:nowrap; }
     #flash { position: fixed; inset: 0; background: #ff2a2a; opacity: 0; pointer-events: none; z-index: 2; transition: opacity .25s; }
     #loading { position: fixed; bottom: 14px; left: 0; right: 0; text-align: center; font-size: 12px; opacity: .7; z-index: 4; }
   </style>
@@ -131,7 +172,8 @@
 
   <div class="overlay" id="menu">
     <div class="title">HOLIDAY<br />RUSH</div>
-    <p class="subtitle intro">Run through Halloween night until Christmas magic takes over. Dodge trains, jump barriers, slide under signs and collect candy.</p>
+    <button class="missions-btn" id="missions-btn"><b>★ <span id="menu-stars">0</span></b> &nbsp;Missions</button>
+    <p class="subtitle intro">Run through the holidays: Halloween, Day of the Dead, Thanksgiving, Christmas and Easter. Dodge trains, jump barriers, slide under signs and collect candy.</p>
     <div class="choose">Choose your runner</div>
     <div class="picker" role="radiogroup" aria-label="Choose your runner">
       <button class="pick" data-character="L" role="radio" aria-label="L"><img src="assets/portraits/L.webp" alt=""><span class="pick-name">L</span></button>
@@ -144,7 +186,7 @@
       <b class="kb">↑ / W / Space</b><span>Swipe up to jump</span>
       <b class="kb">↓ / S</b><span>Swipe down to slide</span>
     </div>
-    <p class="hint">Snow starts at 200 m. Christmas arrives at 560 m.</p>
+    <p class="hint">At the end of each holiday, run into the family house to reach the next one.</p>
   </div>
 
   <div class="overlay hidden" id="paused">
@@ -159,8 +201,20 @@
     <div class="stat">Score <span id="final-score">0</span></div>
     <div class="stat">Candy <span id="final-coins">0</span></div>
     <div class="stat" style="font-size:16px">Best <span id="final-best">0</span></div>
+    <div class="m-list" id="over-missions"></div>
     <button class="btn" id="again-btn">Play again</button>
+    <button class="btn secondary" id="over-missions-btn">Missions</button>
   </div>
+
+  <div class="overlay hidden" id="missions">
+    <div class="m-head"><h2>MISSIONS</h2><div class="m-starpill"><b>★ <span class="m-stars">0</span></b></div></div>
+    <div class="m-section">Everyday</div>
+    <div class="m-list m-daily"></div>
+    <div class="m-section">Holiday missions</div>
+    <div class="m-holidays"></div>
+    <button class="btn" id="missions-close">Back</button>
+  </div>
+  <div id="toast"></div>
 
   <div id="loading">Loading…</div>
 
@@ -175,5 +229,6 @@
     import('./src/main.js').catch(report);
   }
   </script>
+  <div id="holiday-card"><div class="hc-sub">WELCOME TO</div><div class="hc-name">Day of the Dead</div></div>
 </body>
 </html>

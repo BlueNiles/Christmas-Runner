@@ -9,6 +9,11 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 export const THEMES = ['halloween', 'dead', 'christmas'];
 const TYPES = ['engine', 'coach', 'freight'];
 const MAX_CARS = 40; // per car type
+// Holidays without their own Meshy set borrow cars that fit (null: simple box trains).
+const BORROW = {
+  thanksgiving: { engine: 'halloween-engine', coach: 'halloween-freight', freight: 'halloween-freight' },
+  easter: null,
+};
 
 export class TrainFleet {
   constructor(scene, { width, height, base = 'assets/trains/', models = {} }) {
@@ -67,8 +72,13 @@ export class TrainFleet {
   build(group, L, moving, theme, rand = Math.random) {
     this.clear(group);
     if (!this.ready) return false;
-    if (!THEMES.includes(theme)) theme = 'halloween';
-    const len = (t) => this.natural[`${theme}-${t}`];
+    let keyOf = (t) => `${theme}-${t}`;
+    if (!THEMES.includes(theme)) {
+      const b = BORROW[theme];
+      if (b === null) return false;
+      keyOf = b ? (t) => b[t] : (t) => `halloween-${t}`;
+    }
+    const len = (t) => this.natural[keyOf(t)];
     const other = () => (rand() < 0.5 ? 'coach' : 'freight');
     // Moving trains always lead with an engine; parked ones sometimes.
     const head = moving || rand() < 0.35 ? ['engine'] : [];
@@ -88,7 +98,7 @@ export class TrainFleet {
     best.cars.forEach((type, i) => {
       const p = new THREE.Object3D();
       const l = len(type) * k;
-      p.userData.trainKey = `${theme}-${type}`;
+      p.userData.trainKey = keyOf(type);
       p.position.z = z;
       // engines at the back of a parked train face away
       if (type === 'engine' && i > 0) { p.rotation.y = Math.PI; p.position.z = z - l; }

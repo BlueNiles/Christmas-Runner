@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createSlideClip, createLandClip, skinnedBounds } from './character.js';
-import { Landmark, trainBlocksHouse } from './landmark.js';
+import { Landmark, trainBlocksHouse, nearestSlot } from './landmark.js';
 import { TrainFleet } from './trains.js';
-import { World, SEASON, seasonAt, seasonName } from './world.js';
+import { Missions, renderMissions, renderOverMissions, toast } from './missions.js';
+import { World } from './world.js';
+import { holidayAt, holidayWeights, holidayPick, snowAt, HOLIDAY, HOLIDAYS, houseDistance } from './holidays.js';
 import * as P from './props.js';
 import { addWatch, addShirtFlutter, updateShirtFlutter, cruzRegions } from './cruz.js';
 
@@ -136,6 +138,9 @@ const MAT = {
   // train body palettes (white body geometry is tinted by these)
   trainsHalloween: [0x5b2a86, 0xd8641c, 0x2f4a3a, 0xbfb59a, 0x7a1f2b].map(lambert),
   trainsChristmas: [0xc8323c, 0x1f7a4d, 0xd9a93a, 0xdfe9f2, 0x2b5fa8].map(lambert),
+  trainsDead: [0xd6246e, 0x16a0a8, 0x7a2bb0, 0xf2a33a].map(lambert),
+  trainsThanksgiving: [0x8a4a22, 0xc98a4a, 0x6a7a4a, 0xa84a2a].map(lambert),
+  trainsEaster: [0xff9ec7, 0x9fd8ff, 0xfff08a, 0xb8f59a, 0xd6b0ff].map(lambert),
   // built-in fallback runner
   hoodie: lambert(0xff7a1a),
   pants: lambert(0x2b4c8c),
@@ -166,18 +171,20 @@ for (const [k, v] of Object.entries(globalThis.__runnerPrivateModels || {})) if 
 const trains = new TrainFleet(scene, { width: TRAIN_W, height: TRAIN_H, models: trainModels });
 const themeLabel = document.getElementById('season-hud');
 const seasonMeter = document.getElementById('season-progress');
-let seasonMix = -1, currentSeason = '';
+let seasonMix = -1, currentSeason = '', holiday = holidayAt(0), weights = holidayWeights(0);
 function setSeason(distance, force = false) {
-  const mix = seasonAt(distance);
-  world.setSeason(mix, force);
-  seasonMix = mix;
-  const name = seasonName(distance);
+  holiday = holidayAt(distance);
+  weights = holidayWeights(distance);
+  world.setSeason(holiday, force);
+  seasonMix = snowAt(distance);
+  const name = holiday.name;
   if (name !== currentSeason || force) {
     currentSeason = name;
     themeLabel.textContent = name;
     themeLabel.dataset.season = name;
+    themeLabel.style.color = holiday.color;
   }
-  const pct = Math.round(clamp((distance - SEASON.start) / (SEASON.end - SEASON.start), 0, 1) * 100);
+  const pct = Math.round(holiday.progress * 100);
   if (pct !== setSeason.pct) { setSeason.pct = pct; seasonMeter.style.width = pct + '%'; }
 }
 
@@ -193,7 +200,7 @@ const rampGeo = new THREE.ExtrudeGeometry(rampShape, { depth: TRAIN_W - 0.1, bev
 rampGeo.rotateY(-Math.PI / 2); // shape x -> +z (toward the player), extrude depth -> -x
 rampGeo.translate((TRAIN_W - 0.1) / 2, 0, 0);
 
-const themeAt = (z) => (Math.random() < seasonAt(-z) ? 'christmas' : 'halloween');
+const themeAt = (z) => holidayPick(-z);
 const geoCache = new Map();
 function cached(key, make) {
   let g = geoCache.get(key);
@@ -222,7 +229,7 @@ function makeTrain(L, withRamp, moving, theme) {
   });
   const [body, detail, ramp] = g.children;
   body.geometry = cached('tb' + L, () => P.trainBodyGeo(L));
-  body.material = pick(theme === 'christmas' ? MAT.trainsChristmas : MAT.trainsHalloween);
+  body.material = pick({ christmas: MAT.trainsChristmas, dead: MAT.trainsDead, thanksgiving: MAT.trainsThanksgiving, easter: MAT.trainsEaster }[theme] || MAT.trainsHalloween);
   detail.geometry = cached(`td${L}${theme}${moving}`, () => P.trainDetailGeo(L, theme, moving));
   // The Meshy trains when they have loaded; the simple box trains until then.
   const fancy = trains.build(g, L, moving, theme);
@@ -230,16 +237,20 @@ function makeTrain(L, withRamp, moving, theme) {
   ramp.visible = withRamp;
   return g;
 }
+const BARRIERS = {
+  halloween: { low: P.lowHalloweenGeo, lowGlow: P.lowHalloweenGlowGeo, high: P.highHalloweenGeo, highGlow: P.highHalloweenGlowGeo },
+  dead: { low: P.lowDeadGeo, lowGlow: P.lowDeadGlowGeo, high: P.highDeadGeo, highGlow: P.highDeadGlowGeo },
+  thanksgiving: { low: P.lowThanksGeo, high: P.highThanksGeo },
+  christmas: { low: P.lowChristmasGeo, high: P.highChristmasGeo, highGlow: P.highChristmasGlowGeo },
+  easter: { low: P.lowEasterGeo, high: P.highEasterGeo },
+};
 function makeBarrier(type, theme) {
   const kind = type + theme;
+  const B = BARRIERS[theme] || BARRIERS.halloween;
   const g = acquire(kind, () => {
     const grp = new THREE.Group();
-    const christmas = theme === 'christmas';
-    const body = type === 'low'
-      ? cached(kind, christmas ? P.lowChristmasGeo : P.lowHalloweenGeo)
-      : cached(kind, christmas ? P.highChristmasGeo : P.highHalloweenGeo);
-    grp.add(new THREE.Mesh(body, P.litVC));
-    const glowMake = type === 'low' ? (christmas ? null : P.lowHalloweenGlowGeo) : christmas ? P.highChristmasGlowGeo : P.highHalloweenGlowGeo;
+    grp.add(new THREE.Mesh(cached(kind, B[type]), P.litVC));
+    const glowMake = B[type + 'Glow'];
     if (glowMake) grp.add(new THREE.Mesh(cached(kind + 'g', glowMake), P.glowVC));
     return grp;
   });
@@ -251,11 +262,16 @@ function makeBarrier(type, theme) {
 const COIN_CAP = 220;
 const coinBatches = {
   candy: new THREE.InstancedMesh(P.candyGeo(), P.litVC, COIN_CAP),
+  skull: new THREE.InstancedMesh(P.sugarSkullCoinGeo(), P.litVC, COIN_CAP),
+  corn: new THREE.InstancedMesh(P.candyCornGeo(), P.litVC, COIN_CAP),
   cane: new THREE.InstancedMesh(P.caneGeo(1.15), P.litVC, COIN_CAP),
+  egg: new THREE.InstancedMesh(P.eggCoinGeo(), P.litVC, COIN_CAP),
 };
+const COIN_KIND = { halloween: 'candy', dead: 'skull', thanksgiving: 'corn', christmas: 'cane', easter: 'egg' };
+const COIN_HOLIDAY = Object.fromEntries(Object.entries(COIN_KIND).map(([h, k]) => [k, h]));
 // Visible candy is kept packed at the front of each batch (mesh.count), so the
 // GPU only draws real sweets.
-const coinSlots = { candy: [], cane: [] };
+const coinSlots = { candy: [], skull: [], corn: [], cane: [], egg: [] };
 for (const mesh of Object.values(coinBatches)) {
   mesh.frustumCulled = false;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -522,6 +538,7 @@ const ui = {
   loading: document.getElementById('loading'),
   pauseBtn: document.getElementById('pause-btn'),
   paused: document.getElementById('paused'),
+  card: document.getElementById('holiday-card'),
 };
 
 function loadBest() {
@@ -582,6 +599,9 @@ function resetGame() {
   }
   setSeason(0,true);
   landmark.reset(0);
+  landmark.manual = false;
+  HR.phase = ''; HR.slot = -1; HR.ease = 0;
+  runner.root.visible = true; contactShadow.visible = true;
   runner.root.rotation.set(0, 0, 0);
   runner.root.position.set(0, 0, 0);
   runner.body.scale.set(1, 1, 1);
@@ -591,7 +611,7 @@ function resetGame() {
 }
 
 function startGame() {
-  if (modelStatus === 'loading') return;
+  if (modelStatus === 'loading' || missionsOpen) return;
   ensureAudio();
   resetGame();
   G.state = 'playing';
@@ -599,6 +619,8 @@ function startGame() {
   ui.over.classList.add('hidden');
   ui.paused.classList.add('hidden');
   ui.pauseBtn.classList.remove('hidden');
+  missions.refresh();
+  missions.event('runStart');
   beep(520, 0.1, 'square', 0.04, 1.5);
 }
 
@@ -638,6 +660,8 @@ function gameOver() {
   ui.finalBest.textContent = G.best;
   ui.best.textContent = `BEST ${G.best}`;
   ui.newBest.classList.toggle('hidden', !isBest);
+  missions.runEnd();
+  renderOverMissions(document.getElementById('over-missions'), missions);
   ui.over.classList.remove('hidden');
 }
 
@@ -677,7 +701,7 @@ function stumble() {
 // Candy type is chosen per ~12 m stretch so a row never mixes sweets and canes.
 const hash01 = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 function addCoin(x, y, z) {
-  const kind = hash01(Math.floor(-z / 12)) < seasonAt(-z) ? 'cane' : 'candy';
+  const kind = COIN_KIND[holidayPick(-z, hash01(Math.floor(-z / 12)))];
   const slots = coinSlots[kind];
   if (slots.length >= COIN_CAP) return;
   const c = { x, y, z, kind, idx: -1, taken: false, lane: Math.round(x / LANE_W) + 1, spin: Math.random() * 6 };
@@ -717,12 +741,13 @@ function movingTrainAllowed(lane, z) {
 
 function spawnObstacle(type, lane, z) {
   const x = laneX(lane);
+  const theme = themeAt(z);
   let o;
   if (type === 'low') {
-    o = { type, lane, x, w: 2.0, y0: 0, y1: 1.0, zMin: z - 0.15, zMax: z + 0.15, hard: false, mesh: makeBarrier('low', themeAt(z)) };
+    o = { type, lane, x, w: 2.0, y0: 0, y1: 1.0, zMin: z - 0.15, zMax: z + 0.15, hard: false, mesh: makeBarrier('low', theme) };
     o.mesh.position.set(x, 0, z);
   } else if (type === 'high') {
-    o = { type, lane, x, w: 2.0, y0: 1.35, y1: 2.75, zMin: z - 0.1, zMax: z + 0.1, hard: false, mesh: makeBarrier('high', themeAt(z)) };
+    o = { type, lane, x, w: 2.0, y0: 1.35, y1: 2.75, zMin: z - 0.1, zMax: z + 0.1, hard: false, mesh: makeBarrier('high', theme) };
     o.mesh.position.set(x, 0, z);
   } else {
     const L = Math.round(rand(14, 26) / 2) * 2; // even lengths share cached geometry
@@ -733,7 +758,7 @@ function spawnObstacle(type, lane, z) {
       type, lane, x, w: TRAIN_W, y0: 0, y1: TRAIN_H - TOP_SNAP,
       zMin: front - L, zMax: front, walkTop: TRAIN_H, ramp, train: true,
       vz: moving ? CONFIG.movingTrainSpeed : 0, hard: !ramp,
-      mesh: makeTrain(L, ramp, moving, themeAt(z)),
+      mesh: makeTrain(L, ramp, moving, theme),
     };
     o.mesh.position.set(x, 0, front);
     if (moving) {
@@ -746,6 +771,8 @@ function spawnObstacle(type, lane, z) {
       }
     }
   }
+  o.theme = theme;
+  o.passed = false;
   o.prevZMax = o.zMax;
   o.poolKind = o.train ? 'train' : o.mesh.userData.kind;
   obstacles.push(o);
@@ -811,9 +838,14 @@ function placeCoins(z, placed, free) {
   }
 }
 
+// The stretch around the family house at the end of each holiday stays clear.
+function inHouseZone(d) {
+  const off = ((d % HOLIDAY.length) + HOLIDAY.length) % HOLIDAY.length;
+  return off > HOLIDAY.houseAt - 105 || off < HOLIDAY.houseAt + 40 - HOLIDAY.length; // long trains reach back ~35 m
+}
 function spawnAhead() {
   while (G.nextRowZ > G.pz - SPAWN_AHEAD) {
-    spawnRow(G.nextRowZ);
+    if (!inHouseZone(-G.nextRowZ)) spawnRow(G.nextRowZ);
     G.nextRowZ -= rand(17, 25) + G.speed * 0.35;
   }
 }
@@ -857,6 +889,7 @@ function move(dir) {
   if (nl === G.lane) return;
   G.prevLane = G.lane;
   G.lane = nl;
+  missions.event('lane');
   beep(380, 0.05, 'triangle', 0.03);
 }
 function jump() {
@@ -864,6 +897,7 @@ function jump() {
   G.vy = CONFIG.jumpVelocity;
   G.grounded = false;
   G.rollTimer = 0;
+  missions.event('jump');
   beep(440, 0.12, 'square', 0.035, 1.8);
 }
 function roll() {
@@ -871,6 +905,7 @@ function roll() {
   if (!G.grounded) G.vy = -28; // fast drop, roll on landing
   // Already sliding: extend the hold instead of restarting the drop-in.
   if (G.rollTimer > 0 && glb?.current === glb.actions.roll) glb.current.time = Math.min(glb.current.time, 0.12);
+  if (G.rollTimer <= 0) missions.event('roll');
   G.rollTimer = CONFIG.rollDuration;
   G.landTimer = 0;
   beep(300, 0.12, 'triangle', 0.04, 0.5);
@@ -879,6 +914,7 @@ function roll() {
 window.addEventListener('keydown', (e) => {
   const k = e.code;
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(k)) e.preventDefault();
+  if (missionsOpen) { if (k === 'Escape' || k === 'Enter') closeMissions(); return; }
   if (k === 'KeyP' || k === 'Escape') { G.state === 'paused' ? resumeGame() : pauseGame(); return; }
   if (G.state === 'paused') { if (k === 'Enter' || k === 'Space') resumeGame(); return; }
   if (G.state === 'menu' && (k === 'ArrowLeft' || k === 'ArrowRight' || k === 'KeyA' || k === 'KeyD')) {
@@ -928,6 +964,38 @@ ui.over.addEventListener('click', () => {
   if (performance.now() - G.overAt > 400) startGame();
 });
 
+// ---------------------------------------------------------------- missions UI
+const missions = new Missions();
+const missionsEl = document.getElementById('missions');
+const toastEl = document.getElementById('toast');
+let missionsOpen = false;
+const updateStars = () => { document.getElementById('menu-stars').textContent = missions.stars; };
+updateStars();
+missions.onComplete((m) => {
+  toast(toastEl, m);
+  updateStars();
+  beep(880, 0.1, 'triangle', 0.05, 1.5); setTimeout(() => beep(1175, 0.16, 'triangle', 0.05, 1.2), 110);
+});
+function openMissions(e) {
+  e?.stopPropagation();
+  missionsOpen = true;
+  renderMissions(missionsEl, missions, holiday.f < 0.5 ? holiday.cur : holiday.next);
+  missionsEl.classList.remove('hidden');
+}
+function closeMissions(e) {
+  e?.stopPropagation();
+  missionsEl.classList.add('hidden');
+  updateStars();
+  setTimeout(() => { missionsOpen = false; }, 50);
+}
+for (const id of ['missions-btn', 'over-missions-btn']) {
+  const b = document.getElementById(id);
+  b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  b.addEventListener('click', openMissions);
+}
+document.getElementById('missions-close').addEventListener('click', closeMissions);
+missionsEl.addEventListener('click', (e) => e.stopPropagation());
+
 // =====================================================================
 // Update
 // =====================================================================
@@ -961,6 +1029,10 @@ function updatePlaying(dt) {
     G.py += G.vy * dt;
     if (G.py <= g) {
       if (!G.grounded && G.vy < -6 && G.rollTimer <= 0) G.landTimer = 0.2;
+      if (!G.grounded && g > 2) {
+        const tr = obstacles.find((o) => o.train && Math.abs(G.px - o.x) < o.w / 2 && G.pz > o.zMin - 0.5 && G.pz < o.zMax + 0.5);
+        missions.event('roof', { holiday: tr?.theme });
+      }
       G.py = g;
       G.vy = 0;
       G.grounded = true;
@@ -995,13 +1067,147 @@ function updatePlaying(dt) {
       c.taken = true;
       hideCoin(c);
       G.coins++;
+      missions.event('coin', { holiday: COIN_HOLIDAY[c.kind] });
       beep(1320, 0.07, 'square', 0.025, 1.3);
     }
   }
 
+  // barriers passed without crashing
+  for (const o of obstacles) {
+    if (o.passed || o.zMin < G.pz + PLAYER_HALF_D + 0.3) continue;
+    o.passed = true;
+    if (o.type === 'low') missions.event('clearLow', { holiday: o.theme });
+    else if (o.type === 'high') missions.event('clearHigh', { holiday: o.theme });
+  }
   G.score = Math.floor(-G.pz);
+  missions.event('distance', { value: G.score });
+  maybeStartHouseRun();
   spawnAhead();
   recycle();
+}
+
+// =====================================================================
+// House run: at the end of each holiday the runner slows down, runs into the
+// family house, and comes back out into the next holiday.
+// =====================================================================
+const HR = { ease: 0, look: new THREE.Vector3(), camOff: new THREE.Vector3(), phase: '', t: 0, slot: -1, side: 1, lane: 2, door: null, exit: null, inside: null, from: null, path: null, u: 0, keepSpeed: 0, nextName: '' };
+const bez = (a, b, c, u) => (1 - u) * (1 - u) * a + 2 * (1 - u) * u * b + u * u * c;
+function maybeStartHouseRun() {
+  if (!landmark.ready || HR.slot === landmark.slot) return;
+  const D = landmark.slotDistance();
+  const d = -G.pz;
+  if (d < D - 36 || d > D - 6) return;
+  const ex = landmark.doorExit();
+  if (!ex) return;
+  HR.slot = landmark.slot;
+  HR.side = landmark.side;
+  HR.lane = HR.side > 0 ? 2 : 0;
+  HR.exit = ex.position.clone();
+  HR.forward = ex.forward.clone();                       // from the door towards the track
+  HR.inside = HR.exit.clone().addScaledVector(HR.forward, -1.6);
+  HR.keepSpeed = G.speed;
+  HR.from = holidayAt(D - 50).cur;
+  HR.nextName = holidayAt(D + 30).name;
+  HR.nextColor = holidayAt(D + 30).color;
+  HR.phase = 'approach'; HR.t = 0;
+  G.state = 'house';
+  G.yaw = 0;
+  G.lane = HR.lane; G.rollTimer = 0;
+  landmark.manual = true;
+  landmark.openDoor();
+  ui.pauseBtn.classList.add('hidden');
+  // clear the way: anything in the house lane nearby and every moving train
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    const o = obstacles[i];
+    if (o.vz || (o.lane === HR.lane && o.zMax > G.pz - 70 && o.zMin < G.pz + 2)) { release(o.poolKind, o.mesh); obstacles.splice(i, 1); }
+  }
+  beep(660, 0.12, 'triangle', 0.05, 1.2);
+}
+function updateHouseRun(dt) {
+  HR.t += dt;
+  const doorZ = HR.exit.z;
+  // fall back to the ground if we were in the air or on a train
+  if (G.py > 0) { G.vy -= CONFIG.gravity * dt; G.py = Math.max(0, G.py + G.vy * dt); if (G.py === 0) G.vy = 0; }
+  G.grounded = G.py <= 0.001;
+  if (HR.phase === 'approach') {
+    // slow down and drift into the lane next to the house
+    G.speed += (7 - G.speed) * damp(1.8, dt);
+    G.pz -= G.speed * dt;
+    G.px += (laneX(HR.lane) - G.px) * damp(5, dt);
+    G.yaw = 0;
+    if (G.pz <= doorZ + 7) {
+      HR.phase = 'toDoor'; HR.u = 0;
+      HR.path = { x: [G.px, G.px, HR.exit.x], z: [G.pz, doorZ, doorZ] };
+      HR.len = Math.abs(G.pz - doorZ) + Math.abs(HR.exit.x - G.px);
+    }
+  } else if (HR.phase === 'toDoor' || HR.phase === 'out') {
+    G.speed = 8.5;
+    HR.u = Math.min(1, HR.u + (G.speed * dt) / HR.len);
+    const P = HR.path, x = bez(P.x[0], P.x[1], P.x[2], HR.u), z = bez(P.z[0], P.z[1], P.z[2], HR.u);
+    const dx = x - G.px, dz = z - G.pz;
+    if (dx * dx + dz * dz > 1e-6) G.yaw = Math.atan2(-dx, -dz);
+    G.px = x; G.pz = z;
+    if (HR.phase === 'toDoor' && HR.u >= 1) {
+      // step through the doorway
+      HR.phase = 'enter'; HR.t = 0;
+    } else if (HR.phase === 'out' && HR.u >= 1) endHouseRun();
+  } else if (HR.phase === 'enter') {
+    const k = Math.min(1, HR.t / 0.35);
+    G.px = HR.exit.x + (HR.inside.x - HR.exit.x) * k;
+    G.pz = HR.exit.z + (HR.inside.z - HR.exit.z) * k;
+    if (k >= 1) {
+      HR.phase = 'inside'; HR.t = 0;
+      runner.root.visible = false; contactShadow.visible = false;
+      landmark.closeDoor();
+      showHolidayCard(HR.nextName, HR.nextColor);
+      beep(523, 0.12, 'triangle', 0.05, 1); setTimeout(() => beep(659, 0.12, 'triangle', 0.05, 1), 130); setTimeout(() => beep(784, 0.2, 'triangle', 0.05, 1), 260);
+    }
+  } else if (HR.phase === 'inside') {
+    if (HR.t > 1.7) {
+      HR.phase = 'exitDoor'; HR.t = 0;
+      landmark.openDoor();
+    }
+  } else if (HR.phase === 'exitDoor') {
+    if (HR.t > 0.35) {
+      runner.root.visible = true; contactShadow.visible = true;
+      G.px = HR.exit.x; G.pz = HR.exit.z;
+      const lx = laneX(HR.lane);
+      HR.phase = 'out'; HR.u = 0;
+      HR.path = { x: [G.px, lx, lx], z: [G.pz, doorZ, doorZ - 9] };
+      HR.len = Math.abs(G.px - lx) + 9;
+      flash(0.25);
+    }
+  }
+  G.score = Math.max(G.score, Math.floor(-G.pz));
+  recycle();
+}
+function endHouseRun() {
+  HR.phase = '';
+  HR.ease = 1;
+  G.state = 'playing';
+  G.yaw = 0;
+  G.lane = G.prevLane = HR.lane;
+  G.speed = Math.max(CONFIG.startSpeed, HR.keepSpeed * 0.85);
+  landmark.closeDoor();
+  landmark.manual = false;
+  ui.pauseBtn.classList.remove('hidden');
+  // nothing right in front of the runner as play resumes
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    const o = obstacles[i];
+    if (o.zMax > G.pz - 45 && o.zMin < G.pz + 2) { release(o.poolKind, o.mesh); obstacles.splice(i, 1); }
+  }
+  G.nextRowZ = Math.min(G.nextRowZ, G.pz - 45);
+  missions.event('house', { from: HR.from });
+  onHolidayReached?.(holidayAt(-G.pz + 30));
+}
+let onHolidayReached = null;
+function showHolidayCard(name, color) {
+  if (!ui.card) return;
+  ui.card.querySelector('.hc-name').textContent = name;
+  ui.card.style.setProperty('--hc', color);
+  ui.card.classList.remove('show');
+  void ui.card.offsetWidth;
+  ui.card.classList.add('show');
 }
 
 function recycle() {
@@ -1046,6 +1252,7 @@ function animateRunner(dt, t) {
   G.lean += (clamp(lag * 0.16, -0.3, 0.3) - G.lean) * damp(14, dt);
   r.root.rotation.z = -G.lean * (rolling ? 0.4 : 1);
   r.root.rotation.y = -G.lean * 0.7;
+  if (G.state === 'house') { G.lean = 0; r.root.rotation.z = 0; r.root.rotation.y = G.yaw; }
   if (G.state === 'menu') {
     // idle bounce on the menu screen
     G.phase += dt * 3;
@@ -1114,6 +1321,27 @@ function updateCamera(dt, t) {
     camera.position.y += (Math.random() - 0.5) * G.shake;
   }
   tmpLook.set(G.px * 0.85, 1.4 + G.py * 0.5, G.pz - 8);
+  if (HR.ease > 0 && G.state !== 'house') {
+    // glide back to the normal chase camera after the house
+    HR.ease = Math.max(0, HR.ease - dt / 1.3);
+    const e = HR.ease * HR.ease * (3 - 2 * HR.ease);
+    camera.position.z = G.pz + 7.8 + HR.camOff.z * e;
+    camera.position.x += HR.camOff.x * e * damp(3, dt);
+    tmpLook.lerp(HR.look, e);
+  }
+  if (G.state === 'house' && HR.exit) {
+    // swing round to watch the runner go up the walk and through the door
+    const near = HR.phase === 'approach' ? clamp((G.pz - (HR.exit.z + 7)) / 25, 0, 1) : 0;
+    const w = 1 - near;
+    const cx = HR.exit.x * 0.35, cz = HR.exit.z + 9.5;
+    camera.position.x += (cx - camera.position.x) * damp(2.2 * w + 0.01, dt);
+    camera.position.y += (3.4 - camera.position.y) * damp(2 * w + 0.01, dt);
+    camera.position.z = G.pz + 7.8 + (cz - (G.pz + 7.8)) * w;
+    const fx = HR.phase === 'approach' ? HR.exit.x * 0.55 : (G.px + HR.exit.x) / 2;
+    tmpLook.lerp(new THREE.Vector3(fx, 1.4, HR.exit.z - 0.5), w);
+    HR.look.copy(tmpLook);
+    HR.camOff.set(camera.position.x - G.px * 0.8, 0, camera.position.z - (G.pz + 7.8));
+  }
   if (testCamera) { // close-up camera for automated visual checks only
     camera.position.set(G.px + testCamera[0], G.py + testCamera[1], G.pz + testCamera[2]);
     tmpLook.set(G.px + testCamera[3], G.py + testCamera[4], G.pz + testCamera[5]);
@@ -1161,18 +1389,19 @@ function frame(timestamp) {
   const t = timer.getElapsed();
   if (G.state === 'paused') { renderer.render(scene, camera); requestAnimationFrame(frame); return; }
 
-  if (G.state === 'playing') { const steps=Math.max(1,Math.ceil(dt/(1/60))); for(let i=0;i<steps && G.state==='playing';i++)updatePlaying(dt/steps); }
+  if (G.state === 'house') updateHouseRun(Math.min(dt, 0.05));
+  else if (G.state === 'playing') { const steps=Math.max(1,Math.ceil(dt/(1/60))); for(let i=0;i<steps && G.state==='playing';i++)updatePlaying(dt/steps); }
   else if (G.state === 'crashed') {
     G.crashTimer -= dt;
     if (G.crashTimer <= 0) gameOver();
   }
 
   for (const c of coins) if (c.idx >= 0) setCoinMatrix(c, t);
-  if (coins.length) { coinBatches.candy.instanceMatrix.needsUpdate = true; coinBatches.cane.instanceMatrix.needsUpdate = true; }
+  if (coins.length) for (const k in coinBatches) if (coinBatches[k].count) coinBatches[k].instanceMatrix.needsUpdate = true;
   animateRunner(dt, t);
   updateCamera(dt, t);
   setSeason(-G.pz);
-  world.update(t, dt, camera, G.pz, seasonMix, pixelScale);
+  world.update(t, dt, camera, G.pz, weights, pixelScale);
   landmark.update(Math.min(dt, 0.05), G.pz, seasonMix);
   trains.sync();
   updateHud();
@@ -1187,8 +1416,11 @@ requestAnimationFrame(frame);
 // Small debug handle (handy for testing in the console)
 window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFIG,
   get trains() { return { ready: trains.ready, cars: trains.stats() }; },
+  get missions() { return { stars: missions.stars, daily: missions.dailyView(), holiday: missions.holidayView().map((h) => [h.id, h.done]) }; },
+  openMissions() { openMissions(); }, missionsEvent(ev, data) { return missions.event(ev, data); }, closeMissions() { closeMissions(); },
+  get houseRun() { return { phase: HR.phase, slot: HR.slot, next: HR.nextName, visible: runner.root.visible, x: G.px, z: G.pz, state: G.state }; },
   get model() { return {character: characterId, watch: !!glb?.watch, flutterVerts: glb?.flutter?.flutterVerts ?? 0, wind: glb?.windNow ?? 0, status: modelStatus, clip: glb?.current?.getClip().name, actions: Object.keys(glb?.actions || {}), scale: glb?.pivot.scale.y, time: glb?.current?.time}; },
-  get season(){return {name:currentSeason,mix:seasonMix}}, get performance(){return {ratio:renderRatio,frameMs:renderAvg,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,programs:renderer.info.programs?.length,freeCandy:COIN_CAP-coinSlots.candy.length,freeCanes:COIN_CAP-coinSlots.cane.length,pooled:[...pools.values()].reduce((a,l)=>a+l.length,0)}},
+  get season(){return {name:currentSeason,mix:seasonMix,holiday:holiday.f<0.5?holiday.cur:holiday.next,from:holiday.cur,next:holiday.next,blend:holiday.f,n:holiday.n}}, get performance(){return {ratio:renderRatio,frameMs:renderAvg,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,programs:renderer.info.programs?.length,freeCandy:COIN_CAP-coinSlots.candy.length,freeCanes:COIN_CAP-coinSlots.cane.length,coinsOut:Object.fromEntries(Object.entries(coinSlots).map(([k,v])=>[k,v.length])),pooled:[...pools.values()].reduce((a,l)=>a+l.length,0)}},
   testCandy(lane, dz) { for (let i = 0; i < 5; i++) addCoin(laneX(lane), 1.0, G.pz - dz - i * 2.2); return coins.length; },
   testSpawn(type, lane, dz){ return spawnObstacle(type, lane, G.pz - dz).type; }, get testTime(){ return performance.now(); },
   // Deterministic integration test hooks; no external service or network access.
@@ -1212,6 +1444,7 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
     G.pz = -d; G.nextRowZ = G.pz - 40; G.laneEnd = [Infinity, Infinity, Infinity];
     for (let i = 0; i < NUM_TILES; i++) { tileZ[i] = Math.round(G.pz / TILE_LEN) * TILE_LEN + TILE_LEN - i * TILE_LEN; world.layoutTile(i, tileZ[i]); }
     landmark.reset(G.pz);
+    HR.slot = -1; HR.phase = ''; HR.ease = 0; landmark.manual = false;
     if (clear) G.nextRowZ = G.pz - 400; else spawnAhead();
   },
   get house() { const ex = landmark.doorExit(); return { ready: landmark.ready, slot: landmark.slot, side: landmark.side, distance: landmark.slotDistance(), door: landmark.door.angle, open: landmark.doorOpen, exit: ex && { position: ex.position.toArray(), forward: ex.forward.toArray() } }; },

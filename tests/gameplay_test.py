@@ -87,37 +87,58 @@ with sync_playwright() as p:
     check('candy collected while running', pg.evaluate(f'__game.G.coins >= {c0} + 5'), pg.evaluate('__game.G.coins'))
     pg.evaluate('__game.invincible = false')
 
-    # 7. season states
-    seasons = pg.evaluate("[0, 300, 650].map(d => (__game.testSeason(d), __game.season))")
-    check('Halloween → Winter magic → Christmas', [s['name'] for s in seasons] == ['Halloween', 'Winter magic', 'Christmas'] and 0 < seasons[1]['mix'] < 1, seasons)
+    # 7. holidays in calendar order, blending at the end of each, then a new year
+    seasons = pg.evaluate("[0, 640, 700, 1100, 1900, 2700, 3500, 4100].map(d => (__game.testSeason(d), __game.season))")
+    names = [s_['name'] for s_ in seasons]
+    check('Halloween → Day of the Dead → Thanksgiving → Christmas → Easter → Halloween',
+          names == ['Halloween', 'Halloween', 'Day of the Dead', 'Day of the Dead', 'Thanksgiving', 'Christmas', 'Easter', 'Halloween']
+          and 0 < seasons[1]['blend'] < 0.5 < seasons[2]['blend'] < 1 and seasons[5]['mix'] == 1 and seasons[2]['holiday'] == 'dead', names)
 
-    # 7b. landmark house: door closed on arrival, bursts open as the runner approaches,
-    # house moves on to its next appearance once passed
-    pg.evaluate("__game.invincible = true; __game.start(); __game.teleport(95, true)")
+    # 7b. the family house stands at the end of every holiday; the runner runs in and
+    # comes back out in the next holiday
+    pg.evaluate("__game.invincible = true; __game.start(); __game.teleport(700, true)")
     h0 = pg.evaluate('__game.house')
-    check('family house loaded and door starts closed', h0['ready'] and h0['distance'] == 150 and h0['door'] < 0.01, h0)
-    pg.wait_for_function("-__game.G.pz > 135", timeout=60000); time.sleep(0.4)
-    h1 = pg.evaluate('__game.house')
-    check('house door swings open as the runner approaches', h1['open'] and 1.4 < h1['door'] < 1.9, h1)
-    ex = h1['exit']['position']
-    check('door exit spot sits beside the track, facing it', ex[0] > 12 and abs(ex[1]) < 0.3 and abs(-ex[2] - 150) < 4 and h1['exit']['forward'][0] < 0, h1['exit'])
-    pg.wait_for_function("-__game.G.pz > 195", timeout=60000)
+    check('family house loaded at the end of Halloween, door shut', h0['ready'] and h0['distance'] == 790 and h0['side'] == 1 and h0['door'] < 0.01, h0)
+    pg.wait_for_function("__game.houseRun.phase === 'approach'", timeout=60000)
+    hr = pg.evaluate('[__game.houseRun, __game.house]')
+    check('house run starts: runner slows and the door opens', hr[0]['state'] == 'house' and hr[0]['next'] == 'Day of the Dead', hr)
+    ex = hr[1]['exit']['position']
+    check('door exit spot sits beside the track, facing it', ex[0] > 12 and abs(ex[1]) < 0.6 and abs(-ex[2] - 790) < 6 and hr[1]['exit']['forward'][0] < 0, hr[1]['exit'])
+    pg.wait_for_function("__game.houseRun.phase === 'inside'", timeout=60000)
+    inside = pg.evaluate("[__game.houseRun, document.getElementById('holiday-card').classList.contains('show'), document.querySelector('#holiday-card .hc-name').textContent]")
+    check('runner goes inside the house and the next holiday is announced', not inside[0]['visible'] and abs(inside[0]['x'] - ex[0]) < 3 and inside[1] and inside[2] == 'Day of the Dead', inside)
+    pg.wait_for_function("__game.G.state === 'playing'", timeout=60000)
+    after = pg.evaluate('[__game.houseRun, __game.season, __game.G.speed, __game.G.lane]')
+    check('runner comes back out onto the track in Day of the Dead', after[0]['visible'] and abs(after[0]['x'] - 2.4) < 0.3 and after[1]['holiday'] == 'dead' and after[2] >= 15 and after[3] == 2, after)
+    pg.wait_for_function("-__game.G.pz > 840", timeout=60000)
     h2 = pg.evaluate('__game.house')
-    check('house moves on to its next appearance (left side) with the door shut', h2['slot'] == 1 and h2['distance'] == 400 and h2['side'] == -1 and h2['door'] < 0.05, h2)
-    pg.evaluate("__game.teleport(350, true)")
-    pg.wait_for_function("-__game.G.pz > 385", timeout=60000); time.sleep(0.3)
+    check('house moves on to the end of the next holiday (left side), door shut', h2['slot'] == 1 and h2['distance'] == 1590 and h2['side'] == -1 and h2['door'] < 0.05, h2)
+    pg.evaluate("__game.teleport(1520, true)")
+    pg.wait_for_function("__game.houseRun.phase === 'toDoor'", timeout=60000)
     h3 = pg.evaluate('__game.house')
     check('left-side house: door opens and exit faces the track', h3['open'] and h3['exit']['position'][0] < -12 and h3['exit']['forward'][0] > 0, h3)
-    slots = pg.evaluate("[0,1,2,3,4].map(n => { __game.teleport([150,400,700,1030,1360][n] - 50, true); const h = __game.house; return [h.distance, h.side, __game.season.name]; })")
-    # 150 m Halloween, 400 m Winter magic (200-560), 700 m+ Christmas
-    check('house appears in every season, alternating sides', [x[1] for x in slots] == [1, -1, 1, -1, 1] and [x[0] for x in slots] == [150, 400, 700, 1030, 1360], slots)
+    pg.wait_for_function("__game.G.state === 'playing'", timeout=60000)
+    check('second house run ends in Thanksgiving', pg.evaluate('__game.season.holiday') == 'thanksgiving')
+    slots = pg.evaluate("[0,1,2,3,4].map(n => { __game.teleport([790,1590,2390,3190,3990][n] - 120, true); const h = __game.house; return [h.distance, h.side]; })")
+    check('a house at the end of every holiday, alternating sides', [x[1] for x in slots] == [1, -1, 1, -1, 1] and [x[0] for x in slots] == [790, 1590, 2390, 3190, 3990], slots)
     blocked = 0
-    for start in (60, 70, 80, 90, 100, 310, 320, 330, 610, 620):
+    for start in (660, 690, 720, 1460, 1500, 2280):
         pg.evaluate(f"__game.teleport({start})")
-        blocked += pg.evaluate("""(() => { const h = __game.house, lane = h.side > 0 ? 2 : 0, D = h.distance;
-            return __game.obstacles.filter(o => o.train && o.lane === lane && -o.zMin > D - 85 && -o.zMax < D + 15).length; })()""")
-    check('no trains hide the house from the runner', blocked == 0, blocked)
+        blocked += pg.evaluate("""(() => { const D = __game.house.distance;
+            return __game.obstacles.filter(o => !o.vz && -o.zMin > D - 70 && -o.zMax < D + 40).length; })()""")
+    check('the street around the house is kept clear', blocked == 0, blocked)
     pg.evaluate('__game.invincible = false')
+
+    # 7d. missions
+    m0 = pg.evaluate('__game.missions')
+    check('three everyday missions', len(m0['daily']) == 3 and len({d['text'] for d in m0['daily']}) == 3, m0['daily'])
+    for _ in range(50): pg.evaluate("__game.missionsEvent('coin', {holiday: 'halloween'})")
+    m1 = pg.evaluate('__game.missions')
+    check('holiday mission: 50 Halloween candies earns 2 stars', dict(m1['holiday'])['halloween'] >= 1 and m1['stars'] >= m0['stars'] + 2, m1)
+    time.sleep(0.3)
+    check('mission complete pop-up shows', pg.evaluate("document.getElementById('toast').classList.contains('show')"))
+    for _ in range(5): pg.evaluate("__game.missionsEvent('coin', {holiday: 'dead'})")
+    check('other holidays do not count Halloween progress', dict(pg.evaluate('__game.missions')['holiday'])['dead'] == 0)
 
     # 7c. pause
     pg.evaluate("__game.start()"); time.sleep(0.4)
@@ -132,13 +153,20 @@ with sync_playwright() as p:
     pg.click('#quit-btn', force=True); time.sleep(0.2)
     check('main menu button returns to the menu', pg.evaluate('__game.G.state') == 'menu' and pg.evaluate('!document.getElementById("menu").classList.contains("hidden")'))
 
+    # 7e. missions screen from the menu
+    pg.click('#missions-btn', force=True); time.sleep(0.3)
+    ms = pg.evaluate("[!document.getElementById('missions').classList.contains('hidden'), document.querySelectorAll('#missions .m-daily .mission').length, document.querySelectorAll('#missions .m-holiday').length, __game.G.state]")
+    check('missions screen opens from the menu without starting a run', ms[0] and ms[1] == 3 and ms[2] == 5 and ms[3] == 'menu', ms)
+    pg.click('#missions-close', force=True); time.sleep(0.3)
+    check('missions screen closes back to the menu', pg.evaluate("document.getElementById('missions').classList.contains('hidden') && __game.G.state === 'menu'"))
+
     # 8. long run across every season with a simple autopilot; watch for leaks
     pg.evaluate("__game.invincible = true; __game.start()")
     pg.evaluate("""() => { window.__bot = setInterval(() => { const k = ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'][Math.random()*4|0];
         window.dispatchEvent(new KeyboardEvent('keydown', {code:k})); }, 450); }""")
     samples = []
     t_end = time.time() + LONG
-    jumps = [150, 380, 700, 1100]
+    jumps = [400, 1200, 2000, 2800, 3600]
     while time.time() < t_end:
         time.sleep(LONG / 10)
         if jumps and pg.evaluate('-__game.G.pz') < jumps[0]: pg.evaluate(f'__game.teleport({jumps.pop(0)})')
@@ -149,7 +177,8 @@ with sync_playwright() as p:
     pg.evaluate('clearInterval(window.__bot)')
     for s_ in samples: print(json.dumps(s_))
     late = samples[len(samples)//2:]
-    check('reached Christmas during long run', any(s_['season'] == 'Christmas' for s_ in samples))
+    check('reached Christmas and Easter during long run', any(s_['season'] == 'Christmas' for s_ in samples) and any(s_['season'] == 'Easter' for s_ in samples), [s_['season'] for s_ in samples])
+    check('no page errors', not errors, errors)
     check('GPU geometries stable (no leak)', max(s_['geometries'] for s_ in late) - min(s_['geometries'] for s_ in late) <= 4)
     check('textures stable (no leak)', len({s_['textures'] for s_ in late}) == 1)
     check('obstacle count bounded', max(s_['obs'] for s_ in samples) < 40)

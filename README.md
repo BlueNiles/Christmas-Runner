@@ -144,3 +144,21 @@ about 200 KB per car. `src/trains.js` draws every car type as one instanced mesh
 all trains on screen cost at most one draw call per car type. Moving trains lead with
 an engine; parked trains are coaches and freight cars, sometimes with an engine.
 Hitboxes are unchanged. The Day of the Dead set is loaded and ready for that holiday.
+
+## Version 8: five holidays, the house run, and missions
+
+- **Holidays in calendar order** (`src/holidays.js`): Halloween → Day of the Dead →
+  Thanksgiving → Christmas → Easter, then a new year starts at Halloween. Each holiday
+  is 800 m; the street turns into the next holiday over the last 200 m. Every holiday
+  has its own sky, light, houses, yard decorations, weather (leaves, marigold petals,
+  snow, blossom), barriers and treats (candy, sugar skulls, candy corn, candy canes,
+  eggs). All decorations are made in code.
+- **House run**: the family house stands at the end of every holiday (790 m, 1590 m, …,
+  alternating sides). The runner slows down, runs up the walk and in the front door, the
+  next holiday is announced, and the runner comes back out and keeps going.
+- **Missions** (`src/missions.js`): three everyday missions that get harder each time,
+  plus three missions for each holiday. Finishing one earns stars (1 everyday, 2 holiday).
+  Saved on the device. Missions screen from the menu and the game-over screen; a pop-up
+  shows mid-run when one is finished.
+- Trains: Thanksgiving borrows the Halloween engine and pumpkin wagons; Easter uses the
+  simple pastel box trains until its own Meshy set is made.

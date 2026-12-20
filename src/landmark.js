@@ -4,28 +4,21 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
+import { houseDistance, HOLIDAY } from './holidays.js';
+
 export const LANDMARK = {
-  // One appearance in every season (Halloween, Winter magic, Christmas), then every
-  // `every` metres; sides alternate right/left starting on the right.
-  first: [150, 400, 700],
-  every: 330,
+  // The house stands at the end of every holiday (see holidays.js); sides alternate,
+  // starting on the right.
   scale: 9.5,     // model units -> metres (front door ~2 m tall)
   openAhead: 38,  // the door bursts open when the runner is this far before the house
   clearBefore: 85, clearAfter: 15, // no trains in the house-side lane over this stretch
 };
 
-export function slotDistance(n) {
-  const F = LANDMARK.first;
-  return n < F.length ? F[n] : F[F.length - 1] + (n - F.length + 1) * LANDMARK.every;
-}
+export const slotDistance = (n) => houseDistance(n);
 export const slotSide = (n) => (n % 2 === 0 ? 1 : -1);
 // index of the appearance nearest to distance d
 export function nearestSlot(d) {
-  const F = LANDMARK.first, last = F[F.length - 1];
-  let n = d <= last ? F.reduce((b, x, i) => (Math.abs(x - d) < Math.abs(F[b] - d) ? i : b), 0)
-    : F.length - 1 + Math.round((d - last) / LANDMARK.every);
-  for (const k of [n - 1, n + 1]) if (k >= 0 && Math.abs(slotDistance(k) - d) < Math.abs(slotDistance(n) - d)) n = k;
-  return n;
+  return Math.max(0, Math.round((d - HOLIDAY.houseAt) / HOLIDAY.length));
 }
 // Should a train be kept out of this lane at distance d (it would hide the house)?
 export function trainBlocksHouse(lane, d, trainLen = 26) {
@@ -62,6 +55,7 @@ export class Landmark {
       if (old.name === 'Doorway') {
         o.material = new THREE.MeshBasicMaterial({ color: 0x1a0e07 });
         this.doorwayMat = o.material;
+        this.doorway = o;
       } else {
         // Sharp at the low, grazing angles the street is seen from.
         if (old.map) { old.map.anisotropy = 8; old.map.needsUpdate = true; }
@@ -158,9 +152,19 @@ export class Landmark {
   // Where a chasing character should appear: just outside the doorway, facing out.
   doorExit() {
     if (!this.ready) return null;
-    const b = this.box, S = LANDMARK.scale;
-    const p = new THREE.Vector3(0.2185, b.min.y, -0.06).applyMatrix4(this.pivot.children[0].matrixWorld);
+    const S = LANDMARK.scale;
     const forward = new THREE.Vector3(-this.side, 0, 0); // towards the track
+    let p;
+    if (this.doorway) {
+      // the dark doorway behind the door: its centre at ground level, stepped out a little
+      this.root.updateMatrixWorld(true);
+      const bb = new THREE.Box3().setFromObject(this.doorway);
+      p = bb.getCenter(new THREE.Vector3());
+      p.y = bb.min.y;
+      p.addScaledVector(forward, 0.9);
+    } else {
+      p = new THREE.Vector3(0.2185, this.box.min.y, -0.06).applyMatrix4(this.pivot.children[0].matrixWorld);
+    }
     p.y = Math.max(0, p.y);
     return { position: p, forward, scale: S };
   }
@@ -173,14 +177,14 @@ export class Landmark {
     if (!this.ready) return;
     const d = -playerZ, D = this.slotDistance();
     if (d > D + 40) { this.slot++; this.place(); return; }
-    if (d > D - LANDMARK.openAhead && this.door.target === 0 && d < D) this.openDoor();
+    if (!this.manual && d > D - LANDMARK.openAhead && this.door.target === 0 && d < D) this.openDoor();
     // springy swing: bursts open, small bounce, settles
     const k = this.door.target > 0 ? 70 : 30, c = this.door.target > 0 ? 9 : 11;
     const a = (this.door.target - this.door.angle) * k - this.door.vel * c;
     this.door.vel += a * dt;
     this.door.angle = Math.min(OPEN_ANGLE + 0.12, Math.max(0, this.door.angle + this.door.vel * dt));
     if (Math.abs(this.door.vel) > 1e-4 || Math.abs(this.door.target - this.door.angle) > 1e-4) this._applyDoor();
-    // warm hall light inside: amber at Halloween, cosy at Christmas
+    // snow on the roof at Christmas; warm hall light inside
     if (this.snow) this.snow.value = Math.min(1, Math.max(0, (season - 0.4) / 0.45));
     if (this.doorwayMat) this.doorwayMat.color.setRGB(0.024 - season * 0.004, 0.012 + season * 0.004, 0.006);
   }
