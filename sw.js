@@ -2,7 +2,7 @@
 // Code (the page and its scripts) comes from the network first, so updates show up straight
 // away, and from the cache when offline. Models, pictures and sounds come from the cache and
 // are refreshed in the background. High scores always go to the network.
-const VERSION = 'aa0f460089';
+const VERSION = '35cd7c05e9';
 const CACHE = 'holiday-rush-' + VERSION;
 const FILES = [
  "./",
@@ -32,6 +32,9 @@ const FILES = [
  "assets/trains/dead-coach.glb",
  "assets/trains/dead-engine.glb",
  "assets/trains/dead-freight.glb",
+ "assets/trains/easter-coach.glb",
+ "assets/trains/easter-engine.glb",
+ "assets/trains/easter-freight.glb",
  "assets/trains/halloween-coach.glb",
  "assets/trains/halloween-engine.glb",
  "assets/trains/halloween-freight.glb",
