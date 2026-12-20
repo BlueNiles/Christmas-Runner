@@ -7,6 +7,7 @@ import { attachSkateboard, addCapBrim, makeRideBoard } from './skateboard.js';
 import { BoardPickups } from './powerup.js';
 import * as Scores from './leaderboard.js';
 import { OUTFITS, wearOutfit, outfitState } from './outfits.js';
+import { BonusHouses } from './bonushouses.js';
 import { Chaser, playBark, loadBark } from './chaser.js';
 import { Missions, renderMissions, renderOverMissions, toast } from './missions.js';
 import { World } from './world.js';
@@ -173,7 +174,8 @@ const tileZ = [];
 for (let i = 0; i < NUM_TILES; i++) tileZ.push(0);
 // The family's own house (private asset) stands on the street as a landmark.
 const landmark = new Landmark(scene, { url: globalThis.__runnerPrivateModels?.House || 'assets/house.glb', frontX: world.edgeX + 6, pathMat: world.pathMat });
-world.skipHouse = (z, side) => landmark.blocks(z, side);
+const bonusHouses = new BonusHouses(scene, { frontX: world.edgeX + 6 });
+world.skipHouse = (z, side) => landmark.blocks(z, side) || bonusHouses.blocks(z, side);
 const trainModels = {};
 for (const [k, v] of Object.entries(globalThis.__runnerPrivateModels || {})) if (k.startsWith('train-')) trainModels[k.slice(6)] = v;
 const trains = new TrainFleet(scene, { width: TRAIN_W, height: TRAIN_H, models: trainModels });
@@ -1709,6 +1711,7 @@ function frame(timestamp) {
   setSeason(-G.pz);
   world.update(t, dt, camera, G.pz, weights, pixelScale);
   landmark.update(Math.min(dt, 0.05), G.pz, seasonMix);
+  bonusHouses.update(G.pz);
   trains.sync();
   updateHud();
   renderer.render(scene, camera);
@@ -1727,6 +1730,7 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   testSkateboard() { if (glb && !glb.board) glb.board = attachSkateboard(glb, glb.actions.run?.getClip()); return !!glb?.board; },
   set timeScale(v) { testTimeScale = v; },
   testStumble() { stumble(); },
+  get bonusHouses() { return bonusHouses.info; },
   testOutfit(id) { setOutfit(id); return !!characterCache.get(characterId)?.outfit; },
   testPickup(lane, ahead) { pickups.spawn(laneX(lane), G.pz - ahead); },
   get ride() { return { time: G.ride || 0, safe: G.safe || 0, pickups: pickups.items.length }; },
