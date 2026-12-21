@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createSlideClip, createLandClip, skinnedBounds } from './character.js';
 import { Landmark, trainBlocksHouse, nearestSlot } from './landmark.js';
+import { Tunnel } from './tunnel.js';
 import { TrainFleet } from './trains.js';
 import { attachSkateboard, addCapBrim, makeRideBoard } from './skateboard.js';
 import { BoardPickups } from './powerup.js';
@@ -16,6 +17,7 @@ import { Missions, renderMissions, renderOverMissions, toast } from './missions.
 import { World } from './world.js';
 import { holidayAt, holidayWeights, holidayPick, snowAt, HOLIDAY, HOLIDAYS, houseDistance } from './holidays.js';
 import * as P from './props.js';
+import * as AP from './areaprops.js';
 import { addWatch, addShirtFlutter, updateShirtFlutter, cruzRegions } from './cruz.js';
 
 // =====================================================================
@@ -188,6 +190,8 @@ const world = new World(scene, { tileLen: TILE_LEN, numTiles: NUM_TILES, laneW: 
 const tileZ = [];
 for (let i = 0; i < NUM_TILES; i++) tileZ.push(0);
 // The family's own house (private asset) stands on the street as a landmark.
+const tunnel = new Tunnel(scene, { halfWidth: world.edgeX + 0.7 });
+let tunnelCardFor = -1; // the tunnel whose welcome card has been shown
 const landmark = new Landmark(scene, { url: globalThis.__runnerPrivateModels?.House || 'assets/house.glb', frontX: world.edgeX + 6, pathMat: world.pathMat });
 const bonusHouses = new BonusHouses(scene, { frontX: world.edgeX + 6 });
 world.skipHouse = (z, side) => landmark.blocks(z, side) || bonusHouses.blocks(z, side);
@@ -294,12 +298,18 @@ function makeTrain(L, withRamp, moving, theme) {
   ramp.visible = withRamp;
   return g;
 }
+// Space has low gravity: jumps go higher and hang longer.
+const MOON_GRAVITY = 0.6;
+const gravityNow = () => CONFIG.gravity * (1 - (1 - MOON_GRAVITY) * (weights.space || 0));
 const BARRIERS = {
   halloween: { low: P.lowHalloweenGeo, lowGlow: P.lowHalloweenGlowGeo, high: P.highHalloweenGeo, highGlow: P.highHalloweenGlowGeo },
   dead: { low: P.lowDeadGeo, lowGlow: P.lowDeadGlowGeo, high: P.highDeadGeo, highGlow: P.highDeadGlowGeo },
   thanksgiving: { low: P.lowThanksGeo, high: P.highThanksGeo },
   christmas: { low: P.lowChristmasGeo, high: P.highChristmasGeo, highGlow: P.highChristmasGlowGeo },
   easter: { low: P.lowEasterGeo, high: P.highEasterGeo },
+  jungle: { low: AP.lowJungleGeo, high: AP.highJungleGeo },
+  desert: { low: AP.lowDesertGeo, high: AP.highDesertGeo },
+  space: { low: AP.lowSpaceGeo, lowGlow: AP.lowSpaceGlowGeo, high: AP.highSpaceGeo, highGlow: AP.highSpaceGlowGeo },
 };
 function makeBarrier(type, theme) {
   const kind = type + theme;
@@ -323,12 +333,15 @@ const coinBatches = {
   corn: new THREE.InstancedMesh(P.candyCornGeo(), P.litVC, COIN_CAP),
   cane: new THREE.InstancedMesh(P.caneGeo(1.15), P.litVC, COIN_CAP),
   egg: new THREE.InstancedMesh(P.eggCoinGeo(), P.litVC, COIN_CAP),
+  banana: new THREE.InstancedMesh(AP.bananaCoinGeo(), P.litVC, COIN_CAP),
+  nugget: new THREE.InstancedMesh(AP.nuggetCoinGeo(), P.litVC, COIN_CAP),
+  crystal: new THREE.InstancedMesh(AP.crystalCoinGeo(), P.litVC, COIN_CAP),
 };
-const COIN_KIND = { halloween: 'candy', dead: 'skull', thanksgiving: 'corn', christmas: 'cane', easter: 'egg' };
+const COIN_KIND = { halloween: 'candy', dead: 'skull', thanksgiving: 'corn', christmas: 'cane', easter: 'egg', jungle: 'banana', desert: 'nugget', space: 'crystal' };
 const COIN_HOLIDAY = Object.fromEntries(Object.entries(COIN_KIND).map(([h, k]) => [k, h]));
 // Visible candy is kept packed at the front of each batch (mesh.count), so the
 // GPU only draws real sweets.
-const coinSlots = { candy: [], skull: [], corn: [], cane: [], egg: [] };
+const coinSlots = Object.fromEntries(Object.keys(coinBatches).map((k) => [k, []]));
 for (const mesh of Object.values(coinBatches)) {
   mesh.frustumCulled = false;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -461,7 +474,7 @@ function loadCharacter(id) {
         actions.jump = mixer.clipAction(inPlaceJump(jumpClip, hipsBone?.position.toArray()));
         actions.jump.setLoop(THREE.LoopOnce, 1);
         actions.jump.clampWhenFinished = true;
-        actions.jump.setEffectiveTimeScale(actions.jump.getClip().duration / (2 * CONFIG.jumpVelocity / CONFIG.gravity));
+        actions.jump.setEffectiveTimeScale(actions.jump.getClip().duration / (2 * CONFIG.jumpVelocity / gravityNow()));
       }
       const base = runClip ? { clip: runClip, time: Math.min(0.15, runClip.duration / 2) } : null;
       const slide = rollClip ? { clip: rollClip, height: ROLL_H } : createSlideClip(model, CONFIG.rollDuration, base);
@@ -697,11 +710,11 @@ function markReached(i) {
 function renderStartPicker() {
   const el = document.getElementById('start-holiday');
   if (!el) return;
-  const icons = ['\u{1F383}', '\u{1F480}', '\u{1F983}', '\u{1F384}', '\u{1F430}'];
+  const icons = ['\u{1F383}', '\u{1F480}', '\u{1F983}', '\u{1F384}', '\u{1F430}', '\u{1F334}', '\u{1F3DC}\u{FE0F}', '\u{1F680}'];
   el.innerHTML = HOLIDAYS.map((h, i) => {
     const open = startPick.reached.has(i), on = i === startPick.index;
     return `<button class="sh${on ? ' on' : ''}" data-i="${i}" ${open ? '' : 'disabled'} aria-pressed="${on}" title="${open ? 'Start in ' + h.name : 'Reach ' + h.name + ' to start there'}">` +
-      `<span class="sh-i">${open ? icons[i] : '\u{1F512}'}</span><span class="sh-n">${h.name.replace('Day of the Dead', 'Day of the Dead').replace('Thanksgiving', 'Thanks-giving')}</span></button>`;
+      `<span class="sh-i">${open ? icons[i] : '\u{1F512}'}</span><span class="sh-n">${(h.short || h.name).replace('Day of the Dead', 'Day of the Dead').replace('Thanksgiving', 'Thanks-giving')}</span></button>`;
   }).join('');
   document.getElementById('start-wrap')?.classList.toggle('hidden', startPick.reached.size < 2);
 }
@@ -1070,6 +1083,7 @@ function jump() {
   G.vy = CONFIG.jumpVelocity;
   G.grounded = false;
   G.rollTimer = 0;
+  if (glb?.actions.jump) glb.actions.jump.setEffectiveTimeScale(glb.actions.jump.getClip().duration / (2 * CONFIG.jumpVelocity / gravityNow()));
   missions.event('jump');
   beep(440, 0.12, 'square', 0.035, 1.8);
 }
@@ -1600,7 +1614,7 @@ function updatePlaying(dt) {
   // vertical physics
   const g = groundAt(G.px, G.pz, G.py);
   if (G.vy > 0 || G.py > g + 0.02) {
-    G.vy -= CONFIG.gravity * dt;
+    G.vy -= gravityNow() * dt;
     G.py += G.vy * dt;
     if (G.py <= g) {
       if (!G.grounded && G.vy < -6 && G.rollTimer <= 0) G.landTimer = 0.2;
@@ -1681,7 +1695,7 @@ function updatePlaying(dt) {
 const HR = { ease: 0, look: new THREE.Vector3(), camOff: new THREE.Vector3(), phase: '', t: 0, slot: -1, side: 1, lane: 2, door: null, exit: null, inside: null, from: null, path: null, u: 0, keepSpeed: 0, nextName: '' };
 const bez = (a, b, c, u) => (1 - u) * (1 - u) * a + 2 * (1 - u) * u * b + u * u * c;
 function maybeStartHouseRun() {
-  if (!landmark.ready || HR.slot === landmark.slot) return;
+  if (!landmark.ready || HR.slot === landmark.slot || !landmark.hasHouse) return;
   const D = landmark.slotDistance();
   const d = -G.pz;
   if (d < D - 36 || d > D - 6) return;
@@ -2017,6 +2031,15 @@ function frame(timestamp) {
   updateCamera(dt, t);
   setSeason(-G.pz);
   world.update(t, dt, camera, G.pz, weights, pixelScale);
+  // tunnels into and between the adventure areas: dark inside, welcome card on the way out
+  world.setDim(tunnel.update(-G.pz));
+  if (tunnel.current && -G.pz > tunnel.current.end - 12 && tunnelCardFor !== tunnel.current.n && G.state !== 'menu') {
+    tunnelCardFor = tunnel.current.n;
+    const nx = tunnel.nextOf(tunnel.current);
+    showHolidayCard(nx.name, nx.color);
+    markReached((tunnel.current.n + 1) % HOLIDAYS.length);
+    missions.event('house', { from: HOLIDAYS[tunnel.current.n % HOLIDAYS.length].id });
+  }
   landmark.update(Math.min(dt, 0.05), G.pz, seasonMix);
   bonusHouses.update(G.pz);
   trains.sync();
@@ -2037,6 +2060,7 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   testSkateboard() { if (glb && !glb.board) glb.board = attachSkateboard(glb, glb.actions.run?.getClip()); return !!glb?.board; },
   set timeScale(v) { testTimeScale = v; },
   testStumble() { stumble(); },
+  get tunnel() { return { visible: tunnel.root.visible, cur: tunnel.current, dim: world._dim }; },
   testRaceSeed(seed) { raceSetup.seed = seed; },
   get party() { return { code: party.code, uid: party.uid, state: party.meta?.state, raceNo: party.meta?.raceNo || 0, players: Object.keys(party.players).length }; },
   get race() { return { ...race, d: Math.round(-G.pz - (G.startD || 0)), state: G.state }; },

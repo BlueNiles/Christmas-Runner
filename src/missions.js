@@ -46,7 +46,22 @@ const HOLIDAY_MISSIONS = {
   easter: [
     { ev: 'coin', n: 50, text: 'Collect 50 Easter eggs' },
     { ev: 'clearHigh', n: 8, text: 'Slide under 8 Easter signs' },
-    { ev: 'house', n: 1, text: 'Finish the year: back to Halloween' },
+    { ev: 'house', n: 1, text: 'Run through the tunnel into the Jungle' },
+  ],
+  jungle: [
+    { ev: 'coin', n: 50, text: 'Collect 50 bananas' },
+    { ev: 'clearLow', n: 10, text: 'Jump over 10 fallen logs' },
+    { ev: 'house', n: 1, text: 'Reach the Desert' },
+  ],
+  desert: [
+    { ev: 'coin', n: 50, text: 'Collect 50 gold nuggets' },
+    { ev: 'clearHigh', n: 8, text: 'Slide under 8 ranch gates' },
+    { ev: 'house', n: 1, text: 'Blast off to Space' },
+  ],
+  space: [
+    { ev: 'coin', n: 50, text: 'Collect 50 star crystals' },
+    { ev: 'clearHigh', n: 8, text: 'Slide under 8 laser gates' },
+    { ev: 'house', n: 1, text: 'Finish the loop: back to Halloween' },
   ],
 };
 

@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-export const THEMES = ['halloween', 'dead', 'christmas', 'easter'];
+export const THEMES = ['halloween', 'dead', 'christmas', 'easter', 'jungle', 'desert', 'space'];
 const TYPES = ['engine', 'coach', 'freight'];
 const MAX_CARS = 40; // per car type
 // Holidays without their own Meshy set borrow cars that fit (null: simple box trains).

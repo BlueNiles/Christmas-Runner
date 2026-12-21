@@ -88,10 +88,10 @@ with sync_playwright() as p:
     pg.evaluate('__game.invincible = false')
 
     # 7. holidays in calendar order, blending at the end of each, then a new year
-    seasons = pg.evaluate("[0, 640, 700, 1100, 1900, 2700, 3500, 4100].map(d => (__game.testSeason(d), __game.season))")
+    seasons = pg.evaluate("[0, 640, 700, 1100, 1900, 2700, 3500, 4100, 4900, 5700, 6500].map(d => (__game.testSeason(d), __game.season))")
     names = [s_['name'] for s_ in seasons]
-    check('Halloween → Day of the Dead → Thanksgiving → Christmas → Easter → Halloween',
-          names == ['Halloween', 'Halloween', 'Day of the Dead', 'Day of the Dead', 'Thanksgiving', 'Christmas', 'Easter', 'Halloween']
+    check('Halloween → Day of the Dead → Thanksgiving → Christmas → Easter → Jungle → Desert → Space → Halloween',
+          names == ['Halloween', 'Halloween', 'Day of the Dead', 'Day of the Dead', 'Thanksgiving', 'Christmas', 'Easter', 'The Jungle', 'The Desert', 'Space', 'Halloween']
           and 0 < seasons[1]['blend'] < 0.5 < seasons[2]['blend'] < 1 and seasons[5]['mix'] == 1 and seasons[2]['holiday'] == 'dead', names)
 
     # 7b. the family house stands at the end of every holiday; the runner runs in and
@@ -193,7 +193,7 @@ with sync_playwright() as p:
     # 7e. missions screen from the menu
     pg.click('#missions-btn', force=True); time.sleep(0.3)
     ms = pg.evaluate("[!document.getElementById('missions').classList.contains('hidden'), document.querySelectorAll('#missions .m-daily .mission').length, document.querySelectorAll('#missions .m-holiday').length, __game.G.state]")
-    check('missions screen opens from the menu without starting a run', ms[0] and ms[1] == 3 and ms[2] == 5 and ms[3] == 'menu', ms)
+    check('missions screen opens from the menu without starting a run', ms[0] and ms[1] == 3 and ms[2] == 8 and ms[3] == 'menu', ms)
     pg.click('#missions-close', force=True); time.sleep(0.3)
     check('missions screen closes back to the menu', pg.evaluate("document.getElementById('missions').classList.contains('hidden') && __game.G.state === 'menu'"))
 
@@ -216,8 +216,10 @@ with sync_playwright() as p:
     late = samples[len(samples)//2:]
     check('reached Christmas and Easter during long run', any(s_['season'] == 'Christmas' for s_ in samples) and any(s_['season'] == 'Easter' for s_ in samples), [s_['season'] for s_ in samples])
     check('no page errors', not errors, errors)
-    check('GPU geometries stable (no leak)', max(s_['geometries'] for s_ in late) - min(s_['geometries'] for s_ in late) <= 4)
-    check('textures stable (no leak)', len({s_['textures'] for s_ in late}) == 1)
+    # each new holiday/area uploads its own models once; after that the counts must hold still
+    last = samples[-4:]
+    check('GPU geometries stable (no leak)', max(s_['geometries'] for s_ in last) - min(s_['geometries'] for s_ in last) <= 4, [s_['geometries'] for s_ in samples])
+    check('textures stable (no leak)', len({s_['textures'] for s_ in last}) == 1, [s_['textures'] for s_ in samples])
     check('obstacle count bounded', max(s_['obs'] for s_ in samples) < 40)
     check('candy slots never exhausted', min(min(s_['freeCandy'], s_['freeCanes']) for s_ in samples) > 20)
     check('draw calls under 110', max(s_['drawCalls'] for s_ in samples) < 110, max(s_['drawCalls'] for s_ in samples))

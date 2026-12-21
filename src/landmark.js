@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-import { houseDistance, HOLIDAY } from './holidays.js';
+import { houseDistance, HOLIDAY, edgeAt } from './holidays.js';
 
 export const LANDMARK = {
   // The house stands at the end of every holiday (see holidays.js); sides alternate,
@@ -16,6 +16,8 @@ export const LANDMARK = {
 
 export const slotDistance = (n) => houseDistance(n);
 export const slotSide = (n) => (n % 2 === 0 ? 1 : -1);
+// The house only stands between two holidays; adventure areas are reached by tunnel.
+export const slotHasHouse = (n) => edgeAt(n) === 'house';
 // index of the appearance nearest to distance d
 export function nearestSlot(d) {
   return Math.max(0, Math.round((d - HOLIDAY.houseAt) / HOLIDAY.length));
@@ -23,6 +25,7 @@ export function nearestSlot(d) {
 // Should a train be kept out of this lane at distance d (it would hide the house)?
 export function trainBlocksHouse(lane, d, trainLen = 26) {
   const n = nearestSlot(d), D = slotDistance(n);
+  if (!slotHasHouse(n)) return false;
   const houseLane = slotSide(n) > 0 ? 2 : 0;
   return lane === houseLane && d + trainLen > D - LANDMARK.clearBefore && d < D + LANDMARK.clearAfter;
 }
@@ -118,17 +121,18 @@ export class Landmark {
 
   slotDistance(n = this.slot) { return slotDistance(n); }
   get side() { return slotSide(this.slot); }
+  get hasHouse() { return slotHasHouse(this.slot); }
 
   // world layout asks this so no procedural house is built on top of ours
   blocks(z, side) {
     const d = -z, n = nearestSlot(d);
-    return side === slotSide(n) && Math.abs(d - slotDistance(n)) < this.halfLen + 5;
+    return slotHasHouse(n) && side === slotSide(n) && Math.abs(d - slotDistance(n)) < this.halfLen + 5;
   }
 
   place() {
     this.root.position.z = -this.slotDistance();
     this.root.rotation.y = this.side > 0 ? 0 : Math.PI; // turn round to stand on the left
-    this.root.visible = this.ready;
+    this.root.visible = this.ready && slotHasHouse(this.slot);
     this.root.updateMatrixWorld(true);
     this.closeDoor(true);
   }
@@ -177,6 +181,7 @@ export class Landmark {
     if (!this.ready) return;
     const d = -playerZ, D = this.slotDistance();
     if (d > D + 40) { this.slot++; this.place(); return; }
+    if (!slotHasHouse(this.slot)) return; // a tunnel here, no house
     if (!this.manual && d > D - LANDMARK.openAhead && this.door.target === 0 && d < D) this.openDoor();
     // springy swing: bursts open, small bounce, settles
     const k = this.door.target > 0 ? 70 : 30, c = this.door.target > 0 ? 9 : 11;
