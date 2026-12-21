@@ -14,10 +14,21 @@ shutil.copy(root / 'tv.js', out / 'tv.js')
 head = '<head>\n  <base href="../" />\n  <meta name="robots" content="noindex" />'
 html = (root / 'index.html').read_text()
 html = html.replace('<head>', head, 1)
-html = html.replace("import('./src/main.js')", "import('./beta/src/main.js')")
+html = html.replace("import('./src/main.js')", "import(new URL('src/main.js', location.href).href)")
+# Safari resolves import-map addresses differently when the page has a <base>, so give the
+# map full addresses worked out from the page's own address (…/beta/ -> …/vendor/three/).
+html = re.sub(r'<script type="importmap">.*?</script>', '''<script>
+    (function () {
+      var v = new URL('../vendor/three/', location.href).href;
+      var s = document.createElement('script'); s.type = 'importmap';
+      s.textContent = JSON.stringify({ imports: { 'three': v + 'three.module.js', 'three/addons/': v + 'addons/' } });
+      document.currentScript.after(s);
+    })();
+  </script>''', html, count=1, flags=re.S)
+assert 'importmap' in html and "new URL('src/main.js'" in html
 html = html.replace("if ('serviceWorker' in navigator && location.protocol === 'https:')", "if (false)")
 html = html.replace('<title>Holiday Rush</title>', '<title>Holiday Rush (test copy)</title>')
-assert "beta/src/main.js" in html and 'if (false)' in html
+assert 'if (false)' in html
 (out / 'index.html').write_text(html)
 tv = (root / 'tv.html').read_text().replace('<head>', head, 1)
 tv = tv.replace('src="vendor/qrcode/qrcode.js"', 'src="beta/vendor/qrcode/qrcode.js"').replace('src="tv.js"', 'src="beta/tv.js"')
