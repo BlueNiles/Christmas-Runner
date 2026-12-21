@@ -261,13 +261,13 @@
     #flash { position: fixed; inset: 0; background: #ff2a2a; opacity: 0; pointer-events: none; z-index: 2; transition: opacity .25s; }
     #loading { position: fixed; bottom: 14px; left: 0; right: 0; text-align: center; font-size: 12px; opacity: .7; z-index: 4; }
   </style>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "./vendor/three/three.module.js",
-        "three/addons/": "./vendor/three/addons/"
-      }
-    }
+  <script>
+    (function () {
+      var v = new URL('../vendor/three/', location.href).href;
+      var s = document.createElement('script'); s.type = 'importmap';
+      s.textContent = JSON.stringify({ imports: { 'three': v + 'three.module.js', 'three/addons/': v + 'addons/' } });
+      document.currentScript.after(s);
+    })();
   </script>
 </head>
 <body>
@@ -435,7 +435,7 @@
   if (location.protocol === 'file:') {
     status.textContent = 'Open Play-on-Mac.command or the standalone preview instead of index.html.';
   } else {
-    import('./beta/src/main.js').catch(report);
+    import(new URL('src/main.js', location.href).href).catch(report);
   }
   </script>
   <div id="holiday-card"><div class="hc-sub">WELCOME TO</div><div class="hc-name">Day of the Dead</div></div>
