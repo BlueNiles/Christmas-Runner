@@ -8,6 +8,7 @@ import { BoardPickups } from './powerup.js';
 import * as Scores from './leaderboard.js';
 import * as Players from './players.js';
 import { PartyClient, MODES, standings } from './party.js';
+import { Ghosts } from './ghosts.js';
 import { OUTFITS, wearOutfit, outfitState } from './outfits.js';
 import { BonusHouses } from './bonushouses.js';
 import { Chaser, playBark, loadBark } from './chaser.js';
@@ -1356,6 +1357,7 @@ function beginCountdown(meta) {
   raceCount.classList.remove('hidden');
   resetGame(); // build the race course behind the countdown
   ensureAudio();
+  ghosts.preload(Object.entries(party.players).filter(([uid]) => uid !== party.uid).map(([, p]) => p.runner));
 }
 function raceTick() {
   const now = party.serverNow();
@@ -1461,8 +1463,17 @@ onRunnerPicked = (id) => { if (party.code) party.setRunner(id); };
   const code = q || (saved && Date.now() - saved.at < 6 * 3600e3 ? saved.code : null);
   if (code) setTimeout(() => openParty(null, code.toUpperCase()), 300);
 }
-// ghost runners are added in ghosts.js; these are filled in below
-let ghostsUpdate = () => {}, ghostsClear = () => {};
+// ghost runners: the other racers, see-through, on your track
+const ghosts = new Ghosts(scene, { characters: CONFIG.characters, defaultHeight: CONFIG.playerModelHeight, rotY: CONFIG.playerModelRotationY, laneX });
+function ghostsUpdate() {
+  const live = party.room?.live || {}, players = party.room?.players || {}, others = [];
+  for (const [uid, l] of Object.entries(live)) {
+    if (uid === party.uid || !l || l.r !== race.raceNo) continue;
+    others.push({ uid, name: players[uid]?.name || '?', runner: players[uid]?.runner || 'L', d: l.d || 0, lane: l.lane, y: l.y, a: l.a });
+  }
+  ghosts.update(others, Math.max(0, -G.pz - (G.startD || 0)), G.startD || 0);
+}
+function ghostsClear() { ghosts.clear(); }
 
 // ---------------------------------------------------------------- who's playing
 const whoEl = document.getElementById('who');
@@ -2031,6 +2042,7 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   get race() { return { ...race, d: Math.round(-G.pz - (G.startD || 0)), state: G.state }; },
   testRaceSecs(n) { MODES.timed.secs = n; },
   testStandings() { return standings(party.room, race.raceNo, race.mode); },
+  get ghosts() { return ghosts.info; },
   get course() { return courseLog.slice(); },
   async testScoreCard(score = 2580, reached = 'Christmas') { const b = await scoreCard({ name: Players.current()?.name, score, runner: characterId, reached }); return b ? new Uint8Array(await b.arrayBuffer()) : null; },
   get bonusHouses() { return bonusHouses.info; },
