@@ -5,6 +5,7 @@
 // onto the sidewalk and trots back home.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { addSpaceGear } from './spacegear.js';
 
 export class Chaser {
   constructor(scene, { url, height = 0.8, fenceX = 9.6 }) {
@@ -27,6 +28,8 @@ export class Chaser {
       inner.rotation.y = Math.PI;
       inner.add(model);
       this.root.add(inner);
+      this.root.updateMatrixWorld(true);
+      this.gear = addSpaceGear(model);
       this.mixer = new THREE.AnimationMixer(model);
       const clip = g.animations.find((a) => /run/i.test(a.name));
       if (clip) this.mixer.clipAction(clip).play();

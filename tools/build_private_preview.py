@@ -19,7 +19,10 @@ modules=[
  ('landmark','src/landmark.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./holidays.js':'holidays'}),
  ('trains','src/trains.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader'}),
  ('skateboard','src/skateboard.js',{'three':'three','./props.js':'props','three/addons/utils/BufferGeometryUtils.js':'geometry'}),
- ('chaser','src/chaser.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader'}),
+ ('spacegear','src/spacegear.js',{'three':'three'}),
+ ('jetpack','src/jetpack.js',{'three':'three'}),
+ ('music','src/music.js',{}),
+ ('chaser','src/chaser.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./spacegear.js':'spacegear'}),
  ('powerup','src/powerup.js',{'three':'three','./skateboard.js':'skateboard'}),
  ('leaderboard','src/leaderboard.js',{}),
  ('outfits','src/outfits.js',{'three':'three','./props.js':'props'}),
@@ -28,7 +31,7 @@ modules=[
  ('party','src/party.js',{'./rtdb.js':'rtdb','./leaderboard.js':'leaderboard'}),
  ('ghosts','src/ghosts.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','three/addons/utils/SkeletonUtils.js':'skeleton'}),
  ('bonushouses','src/bonushouses.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./holidays.js':'holidays'}),
- ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./landmark.js':'landmark','./trains.js':'trains','./skateboard.js':'skateboard','./chaser.js':'chaser','./powerup.js':'powerup','./leaderboard.js':'leaderboard','./outfits.js':'outfits','./bonushouses.js':'bonushouses','./players.js':'players','./party.js':'party','./ghosts.js':'ghosts','./holidays.js':'holidays','./missions.js':'missions','./world.js':'world','./props.js':'props','./cruz.js':'cruz','./areaprops.js':'areaprops','./tunnel.js':'tunnel'}),
+ ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./landmark.js':'landmark','./trains.js':'trains','./skateboard.js':'skateboard','./chaser.js':'chaser','./powerup.js':'powerup','./leaderboard.js':'leaderboard','./outfits.js':'outfits','./bonushouses.js':'bonushouses','./players.js':'players','./party.js':'party','./ghosts.js':'ghosts','./holidays.js':'holidays','./missions.js':'missions','./world.js':'world','./props.js':'props','./cruz.js':'cruz','./areaprops.js':'areaprops','./tunnel.js':'tunnel','./spacegear.js':'spacegear','./jetpack.js':'jetpack','./music.js':'music'}),
 ]
 data=[]
 for name,path,deps in modules:

@@ -64,6 +64,22 @@ with sync_playwright() as p:
     pg.evaluate("__game.quitToMenu()"); time.sleep(0.3)
     pg.evaluate("__game.invincible = true; __game.start()"); pg.wait_for_function("__game.G.state==='playing'")
     pg.evaluate(f"__game.teleport({7*L + 200}, true)"); time.sleep(1)
+    # Space extras: Perro's helmet and boots, the jetpack, and each area's own tune
+    pg.evaluate(f"__game.teleport({7*L + 200}, true)"); time.sleep(0.5)
+    pg.evaluate("__game.invincible = false; __game.testStumble(); __game.invincible = true"); time.sleep(1.5)
+    pg_ = pg.evaluate("__game.perroGear")
+    check('Perro chases in Space wearing his helmet and boots', pg_['chaser'] is True and pg_['chasing'], pg_)
+    pg.evaluate(f"__game.teleport({7*L + 300})"); time.sleep(0.5)
+    pg.evaluate("__game.testJetpack(__game.G.lane, 12)")
+    pg.wait_for_function("__game.fly.fly > 0", timeout=10000); time.sleep(2)
+    f = pg.evaluate("__game.fly")
+    check('jetpack flies the runner above the trains', f['py'] > 4.5 and f['backpack'], f)
+    pg.wait_for_function("__game.fly.fly === 0 && __game.G.grounded", timeout=15000)
+    check('lands safely when the jetpack runs out', pg.evaluate("__game.G.state") == 'playing')
+    pg.evaluate(f"__game.teleport({4*L + 200}, true)"); time.sleep(1.5)
+    pg.evaluate(f"__game.teleport({1*L + 200}, true)"); time.sleep(1.2)
+    check('Perro takes his space suit off outside Space', pg.evaluate("__game.perroGear")['chaser'] is False, pg.evaluate("__game.perroGear"))
+    pg.evaluate(f"__game.teleport({7*L + 200}, true)"); time.sleep(1)
     # low gravity: a jump on the moon lasts longer than at home
     def airtime():
         pg.wait_for_function("__game.G.grounded", timeout=10000)

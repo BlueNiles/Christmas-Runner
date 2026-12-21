@@ -171,6 +171,7 @@
     #runner-ask button { flex:1; border:0; border-radius:12px; padding:10px 8px; font:800 14px system-ui, sans-serif; cursor:pointer; touch-action:manipulation; }
     #runner-ask .ra-yes { background:#ffd23f; color:#2a1a00; }
     #runner-ask .ra-no { background:#ffffff22; color:#fff; }
+    .music-btn.off { opacity: .45; text-decoration: line-through; }
     #toast { position:fixed; top:calc(max(12px, env(safe-area-inset-top)) + 58px); left:0; right:0; margin:0 auto; width:max-content; z-index:5; display:flex; gap:10px; align-items:center;
       transform:translateY(-20px); opacity:0; pointer-events:none; background:linear-gradient(180deg, #1f7a4d, #145a38); border:2px solid #7dffa8;
       border-radius:999px; padding:8px 16px; font:800 14px system-ui, sans-serif; box-shadow:0 6px 18px #0006; max-width:92vw; transition:transform .25s, opacity .25s; }
@@ -284,6 +285,7 @@
     <div class="right">
       <div class="top-row">
         <div class="pill"><div class="coin-dot"></div><span id="coins-hud">0</span></div>
+        <button class="pill pause-btn music-btn" id="music-btn" aria-label="Music on or off" title="Music">&#9835;</button>
         <button class="pill pause-btn hidden" id="pause-btn" aria-label="Pause">II</button>
       </div>
       <div class="pill ride-hud hidden" id="ride-hud"><span class="ride-icon">&#128761;</span><div class="ride-track"><div id="ride-bar"></div></div></div>

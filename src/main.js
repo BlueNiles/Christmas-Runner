@@ -3,6 +3,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createSlideClip, createLandClip, skinnedBounds } from './character.js';
 import { Landmark, trainBlocksHouse, nearestSlot } from './landmark.js';
 import { Tunnel } from './tunnel.js';
+import { addSpaceGear } from './spacegear.js';
+import { JetpackPickups, makeJetpack } from './jetpack.js';
+import { Music } from './music.js';
 import { TrainFleet } from './trains.js';
 import { attachSkateboard, addCapBrim, makeRideBoard } from './skateboard.js';
 import { BoardPickups } from './powerup.js';
@@ -223,6 +226,41 @@ function startRide() {
   if (glb?.board) glb.board.visible = false; // Miles: his hand-held deck is under his feet now
   ui.rideHud.classList.remove('hidden');
   beep(660, 0.1, 'square', 0.04, 1.6); setTimeout(() => beep(990, 0.14, 'square', 0.04, 1.3), 90);
+}
+// ---- jetpack (Space only): fly over everything for a few seconds
+const FLY = { time: 6, y: 5.4, every: 260 };
+const jetpacks = new JetpackPickups(scene);
+const backpack = makeJetpack();
+backpack.visible = false;
+let lastJetD = 0;
+function startFly() {
+  G.fly = FLY.time; G.flyMax = FLY.time;
+  const perro = characterId === 'Perro';
+  if (backpack.parent !== runner.root) runner.root.add(backpack);
+  backpack.position.set(0, perro ? 0.75 : 1.2, perro ? -0.05 : 0.24);
+  backpack.scale.setScalar(perro ? 0.7 : 1);
+  backpack.visible = true;
+  for (const f of backpack.userData.flames) f.visible = true;
+  G.rollTimer = 0;
+  ui.rideHud.querySelector('.ride-icon').textContent = '\u{1F680}';
+  ui.rideHud.classList.remove('hidden');
+  // a trail of star crystals to steer through up in the sky
+  const n = Math.floor(G.speed * FLY.time / 2.6);
+  for (let i = 0; i < n; i++) {
+    const lane = Math.round(1 + Math.sin(i * 0.22) * 1.2);
+    addCoin(laneX(Math.max(0, Math.min(2, lane))), FLY.y + 0.75, G.pz - 14 - i * 2.6);
+  }
+  beep(300, 0.5, 'sawtooth', 0.04, 3); setTimeout(() => beep(900, 0.2, 'square', 0.03, 1.4), 200);
+}
+function endFly() {
+  if (!(G.fly > 0) && !backpack.visible) return;
+  G.fly = 0;
+  backpack.visible = false;
+  for (const f of backpack.userData.flames) f.visible = false;
+  if (!(G.ride > 0)) ui.rideHud.classList.add('hidden');
+  ui.rideHud.querySelector('.ride-icon').textContent = '\u{1F6F9}';
+  G.safe = Math.max(G.safe || 0, 1.4); // land safely, even on a train roof
+  beep(520, 0.15, 'triangle', 0.04, 0.5);
 }
 function endRide(broken = false) {
   G.ride = 0;
@@ -520,6 +558,7 @@ function loadCharacter(id) {
       };
       const sole = 0;
       const rec = { id, pivot, model, mixer, actions, current: initial || null, feet, sole, footMinY };
+      if (id === 'Perro') { pivot.updateMatrixWorld(true); rec.gear = addSpaceGear(model); }
       characterCache.set(id, rec);
       characterExtras(id, rec);
       useCharacter(rec);
@@ -640,9 +679,17 @@ function playGlbAction(name) {
 // Audio (tiny synth blips, no files needed)
 // =====================================================================
 let actx = null;
+const music = new Music();
+{
+  const mb = document.getElementById('music-btn');
+  const show = () => { mb?.classList.toggle('off', !music.on); mb?.setAttribute('aria-pressed', String(music.on)); };
+  mb?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  mb?.addEventListener('click', (e) => { e.stopPropagation(); ensureAudio(); music.setOn(!music.on); show(); });
+  show();
+}
 function ensureAudio() {
   try {
-    if (!actx) { actx = new (window.AudioContext || window.webkitAudioContext)(); loadBark(actx, globalThis.__runnerBarkURL || 'assets/sounds/perro-bark.mp3'); }
+    if (!actx) { actx = new (window.AudioContext || window.webkitAudioContext)(); loadBark(actx, globalThis.__runnerBarkURL || 'assets/sounds/perro-bark.mp3'); music.attach(actx); }
     if (actx.state === 'suspended') actx.resume();
   } catch {
     actx = null;
@@ -787,7 +834,7 @@ function resetGame() {
   landmark.reset(G.pz);
   landmark.manual = false;
   HR.phase = ''; HR.slot = -1; HR.ease = 0; chaser.stop(); G.caught = false;
-  if (G.ride > 0) endRide(); G.ride = 0; G.safe = 0; pickups.clear(); lastPickupD = G.startD; G.runSecs = 0; G.testRun = false;
+  if (G.ride > 0) endRide(); G.ride = 0; endFly(); G.safe = 0; pickups.clear(); jetpacks.clear(); lastPickupD = G.startD; lastJetD = G.startD; G.runSecs = 0; G.testRun = false;
   runner.root.visible = true; contactShadow.visible = true;
   runner.root.rotation.set(0, 0, 0);
   runner.root.position.set(0, 0, G.pz);
@@ -869,6 +916,7 @@ function flash(opacity = 0.45) {
 function crash() {
   if (G.state !== 'playing' || testInvincible) return;
   if (G.ride > 0) endRide();
+  endFly();
   G.state = 'crashed';
   G.crashTimer = race.on && race.mode === 'timed' ? 2.4 : 0.9; // timed race: lose a few seconds, then run on
   G.shake = 0.6;
@@ -949,17 +997,18 @@ const HAZARD_GEO = { boulder: AP.boulderGeo, tumbleweed: AP.tumbleweedGeo, meteo
 function animateHazard(o, dt, t) {
   const body = o.mesh.children[0];
   if (o.hazard === 'boulder') body.rotation.x += o.vz * dt / 0.6;
-  else if (o.hazard === 'tumbleweed') { body.rotation.x += o.vz * dt / 0.5; body.position.y = 0.55 + Math.abs(Math.sin(t * 5 + o.x)) * 0.55; }
+  else if (o.hazard === 'tumbleweed') {
+    if (!o.cracked && G.pz - o.zMax < 32) { o.cracked = true; music.whip(); } body.rotation.x += o.vz * dt / 0.5; body.position.y = 0.55 + Math.abs(Math.sin(t * 5 + o.x)) * 0.55; }
   else {
     const ring = o.mesh.children[1];
     const ahead = G.pz - o.zMax; // metres until the runner reaches it
-    if (o.fall < 0 && ahead < 38) o.fall = 0;
+    if (o.fall < 0 && ahead < 38) { o.fall = 0; music.whoosh(); }
     if (o.fall >= 0 && o.fall < 1) {
       o.fall = Math.min(1, o.fall + dt / 0.85);
       body.position.y = 40 * (1 - o.fall) * (1 - o.fall);
       body.position.x = 6 * (1 - o.fall);
       body.rotation.z += dt * 4;
-      if (o.fall >= 1) { o.y0 = 0; o.y1 = 0.95; ring.visible = false; body.position.set(0, 0, 0); beep(90, 0.25, 'sawtooth', 0.05, 0.4); }
+      if (o.fall >= 1) { o.y0 = 0; o.y1 = 0.95; ring.visible = false; body.position.set(0, 0, 0); music.thud(); }
     }
     if (ring.visible) ring.scale.setScalar(0.85 + 0.25 * Math.abs(Math.sin(t * 8)));
   }
@@ -1047,10 +1096,10 @@ function spawnRow(z) {
   const wanted = r < 0.38 - 0.12 * diff ? 1 : r < 0.85 ? 2 : 3;
 
   const placed = [];
+  const hAt = holidayAt(dist), area = !!HAZARD[hAt.f < 0.5 ? hAt.cur : hAt.next] && !inHouseZone(dist);
   for (const lane of lanes.slice(0, wanted)) {
     const canHard = !middleBusy && hardCount < 2;
     const nearHouse = trainBlocksHouse(lane, dist); // keep the family house in view
-    const hAt = holidayAt(dist), area = !!HAZARD[hAt.f < 0.5 ? hAt.cur : hAt.next] && !inHouseZone(dist);
     const type = weighted({
       hazard: area && dist > 250 && movingTrainAllowed(lane, z) ? 0.12 : 0,
       low: 0.26,
@@ -1063,6 +1112,7 @@ function spawnRow(z) {
     placed.push(spawnObstacle(type, lane, z));
   }
   placeCoins(z, placed, free);
+  maybeJetpack(z, placed, free, hAt.f < 0.5 ? hAt.cur : hAt.next);
   // now and then a skateboard floats over a free lane (not right in front of a train)
   if (dist - lastPickupD > RIDE.every && dist > 150 && rng() < 0.3) {
     const used = new Set(placed.map((o) => o.lane));
@@ -1071,6 +1121,13 @@ function spawnRow(z) {
   }
 }
 
+function maybeJetpack(z, placed, free, areaId) {
+  const dist = -z;
+  if (areaId !== 'space' || dist - lastJetD < FLY.every || rng() > 0.35) return;
+  const used = new Set(placed.map((o) => o.lane));
+  const lane = [1, 0, 2].find((l) => free[l] && !used.has(l) && !obstacles.some((o) => o.lane === l && o.zMax > z - 30 && o.zMin < z + 4));
+  if (lane !== undefined) { jetpacks.spawn(laneX(lane), z); lastJetD = dist; }
+}
 function placeCoins(z, placed, free) {
   if (rng() < 0.2) return;
   const options = [];
@@ -1168,6 +1225,7 @@ function jump() {
 }
 function roll() {
   if (G.state !== 'playing') return;
+  if (G.fly > 0) return; // no sliding in mid-air on the jetpack
   if (!G.grounded) G.vy = -28; // fast drop, roll on landing
   // Already sliding: extend the hold instead of restarting the drop-in.
   if (G.rollTimer > 0 && glb?.current === glb.actions.roll) glb.current.time = Math.min(glb.current.time, 0.12);
@@ -1673,6 +1731,11 @@ function updatePlaying(dt) {
   const prevPz = G.pz;
   G.pz -= G.speed * dt * (G.ride > 0 ? RIDE.boost : 1);
   if (G.ride > 0) { G.ride -= dt; ui.rideBar.style.width = Math.max(0, G.ride / G.rideMax * 100) + '%'; if (G.ride <= 0) endRide(); }
+  if (G.fly > 0) {
+    G.fly -= dt; ui.rideBar.style.width = Math.max(0, G.fly / G.flyMax * 100) + '%';
+    for (const f of backpack.userData.flames) f.scale.set(0.28 + Math.random() * 0.08, 0.5 + Math.random() * 0.2, 1);
+    if (G.fly <= 0) endFly();
+  }
   G.safe = Math.max(0, (G.safe || 0) - dt);
   G.px += (laneX(G.lane) - G.px) * damp(16, dt);
   G.rollTimer = Math.max(0, G.rollTimer - dt);
@@ -1693,7 +1756,12 @@ function updatePlaying(dt) {
 
   // vertical physics
   const g = groundAt(G.px, G.pz, G.py);
-  if (G.vy > 0 || G.py > g + 0.02) {
+  if (G.fly > 0) {
+    // jetpack: climb to cruising height (and ease down in the last second)
+    const want = G.fly < 1 ? Math.max(g, FLY.y * G.fly) : FLY.y;
+    G.py += (want - G.py) * damp(3, dt);
+    G.vy = 0; G.grounded = false;
+  } else if (G.vy > 0 || G.py > g + 0.02) {
     G.vy -= gravityNow() * dt;
     G.py += G.vy * dt;
     if (G.py <= g) {
@@ -1753,6 +1821,7 @@ function updatePlaying(dt) {
 
   // skateboard power-up
   if (pickups.collect(G.px, G.py, G.pz)) startRide();
+  if (jetpacks.collect(G.px, G.py, G.pz)) startFly();
 
   // barriers passed without crashing
   for (const o of obstacles) {
@@ -2090,6 +2159,7 @@ function frame(timestamp) {
   if (G.state === 'paused') { renderer.render(scene, camera); requestAnimationFrame(frame); return; }
 
   pickups.update(dt, G.pz + DESPAWN_BEHIND);
+  jetpacks.update(dt, G.pz + DESPAWN_BEHIND);
   if (G.state === 'house' || G.state === 'playing' || (G.state === 'crashed' && G.caught)) {
     chaseClock += dt;
     if (G.state !== 'crashed') chaser.record(chaseClock, G.px, G.py, G.pz);
@@ -2112,12 +2182,24 @@ function frame(timestamp) {
   setSeason(-G.pz);
   world.update(t, dt, camera, G.pz, weights, pixelScale);
   // tunnels into and between the adventure areas: dark inside, welcome card on the way out
-  world.setDim(tunnel.update(-G.pz));
+  const dimNow = tunnel.update(-G.pz);
+  world.setDim(dimNow);
+  // music: each holiday and area has its own tune; muffled in tunnels
+  music.setTunnel(G.state === 'menu' ? 0 : dimNow);
+  music.setAmbience(G.state === 'menu' || G.state === 'over' ? null : weights);
+  music.play(G.state === 'menu' || G.state === 'over' ? null : (holiday.f < 0.5 ? holiday.cur : holiday.next));
+  // Perro suits up for the moon
+  const inSpace = (weights.space || 0) > 0.5;
+  if (chaser.gear && chaser.gear.visible !== inSpace) chaser.gear.visible = inSpace;
+  if (glb?.gear && glb.gear.visible !== inSpace) glb.gear.visible = inSpace;
+  if (inSpace) { const blink = (performance.now() / 600 | 0) % 2 === 0; if (chaser.gear) chaser.gear.bulb.visible = blink; if (glb?.gear) glb.gear.bulb.visible = blink; }
   if (tunnel.current && -G.pz > tunnel.current.end - 12 && tunnelCardFor !== tunnel.current.n && G.state !== 'menu') {
     tunnelCardFor = tunnel.current.n;
     const nx = tunnel.nextOf(tunnel.current);
     showHolidayCard(nx.name, nx.color);
     markReached((tunnel.current.n + 1) % HOLIDAYS.length);
+    // like at the family house, Perro comes bounding out of the tunnel after you
+    if (G.state === 'playing' && characterId !== 'Perro' && !race.on && !chaser.active) chaser.start(chaseClock, { behind: { x: G.px, z: G.pz }, chase: 5.5, side: G.px >= 0 ? 1 : -1 });
     missions.event('house', { from: HOLIDAYS[tunnel.current.n % HOLIDAYS.length].id });
   }
   landmark.update(Math.min(dt, 0.05), G.pz, seasonMix);
@@ -2140,6 +2222,9 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   testSkateboard() { if (glb && !glb.board) glb.board = attachSkateboard(glb, glb.actions.run?.getClip()); return !!glb?.board; },
   set timeScale(v) { testTimeScale = v; },
   testStumble() { stumble(); },
+  testJetpack(lane = 1, dz = 10) { jetpacks.spawn(laneX(lane), G.pz - dz); }, get fly() { return { fly: G.fly || 0, py: G.py, backpack: backpack.visible }; },
+  get music() { return music.state; },
+  get perroGear() { return { chaser: chaser.gear?.visible ?? null, runner: glb?.gear?.visible ?? null, chasing: chaser.active }; },
   get tunnel() { return { visible: tunnel.root.visible, cur: tunnel.current, dim: world._dim }; },
   testRaceSeed(seed) { raceSetup.seed = seed; },
   get party() { return { code: party.code, uid: party.uid, state: party.meta?.state, raceNo: party.meta?.raceNo || 0, players: Object.keys(party.players).length }; },
@@ -2183,7 +2268,7 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
     G.pz = -d; G.nextRowZ = G.pz - 40; G.laneEnd = [Infinity, Infinity, Infinity];
     for (let i = 0; i < NUM_TILES; i++) { tileZ[i] = Math.round(G.pz / TILE_LEN) * TILE_LEN + TILE_LEN - i * TILE_LEN; world.layoutTile(i, tileZ[i]); }
     landmark.reset(G.pz);
-    HR.slot = -1; HR.phase = ''; HR.ease = 0; landmark.manual = false; chaser.stop(); pickups.clear(); lastPickupD = -G.pz;
+    HR.slot = -1; HR.phase = ''; HR.ease = 0; landmark.manual = false; chaser.stop(); pickups.clear(); jetpacks.clear(); lastPickupD = -G.pz; lastJetD = -G.pz;
     G.testRun = true; // teleporting is for tests: such runs are never posted
     if (clear) G.nextRowZ = G.pz - 400; else spawnAhead();
   },
