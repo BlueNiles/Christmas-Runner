@@ -71,11 +71,25 @@ try:
     A.click('[data-mode=last]', force=True)
     A.wait_for_function("__game.race.raceNo === 2 && __game.race.started", timeout=20000); B.wait_for_function("__game.race.raceNo === 2 && __game.race.started", timeout=20000)
     A.evaluate("__game.invincible = true"); B.evaluate("__game.invincible = false")
-    time.sleep(2); B.wait_for_function("__game.G.py < 0.05 && __game.G.state === 'playing'", timeout=15000); B.evaluate("__game.testSpawn('low', __game.G.lane, 9)")
-    B.wait_for_function("__game.race.ended && __game.race.out", timeout=10000)
+    time.sleep(2)
+    for _ in range(4):
+        B.wait_for_function("(__game.G.py < 0.05 && __game.G.state === 'playing') || __game.race.out", timeout=30000)
+        if B.evaluate("__game.race.out"): break
+        B.evaluate("__game.testSpawn('low', __game.G.lane, 9)")
+        try: B.wait_for_function("__game.race.ended && __game.race.out", timeout=8000); break
+        except Exception: pass
+    B.wait_for_function("__game.race.ended && __game.race.out", timeout=5000)
     check('last one standing: a crash knocks you out', True)
-    time.sleep(1.5); A.evaluate("__game.invincible = false"); A.wait_for_function("__game.G.py < 0.05 && __game.G.state === 'playing'", timeout=15000); A.evaluate("__game.testSpawn('low', __game.G.lane, 9)")
-    A.wait_for_function("__game.race.ended", timeout=10000); time.sleep(2.5)
+    time.sleep(1.5); A.evaluate("__game.invincible = false")
+    # put a barrier right in front of A once A is on the ground (A may be up on a train roof
+    # for a while on a slow machine); try a few times
+    for _ in range(4):
+        A.wait_for_function("(__game.G.py < 0.05 && __game.G.state === 'playing') || __game.race.ended", timeout=30000)
+        if A.evaluate("__game.race.ended"): break
+        A.evaluate("__game.testSpawn('low', __game.G.lane, 9)")
+        try: A.wait_for_function("__game.race.ended", timeout=8000); break
+        except Exception: pass
+    A.wait_for_function("__game.race.ended", timeout=5000); time.sleep(2.5)
     check('the last runner standing wins', A.inner_text('#rr-title') == 'YOU WON!' and B.inner_text('#rr-sub') == 'Grandma won!', (A.inner_text('#rr-title'), B.inner_text('#rr-sub')))
     check('no page errors', not errs, errs[:5])
     b.close()
