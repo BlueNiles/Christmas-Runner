@@ -10,7 +10,7 @@ service cloud.firestore {
     }
     function valid(d) {
       return d.keys().hasOnly(['name', 'score', 'character', 'holiday', 'coins', 'secs', 'uid', 'pid', 'at'])
-        && d.name is string && d.name.size() >= 2 && d.name.size() <= 12
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 12
         && d.score is int && d.score > 0 && d.score <= 300000
         && d.coins is int && d.coins >= 0 && d.coins <= d.score
         && (d.secs is int || d.secs is float) && d.secs > 0
