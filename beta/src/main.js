@@ -568,7 +568,38 @@ if (picker) {
 document.querySelectorAll('[data-character]').forEach((b) => b.addEventListener('click', (e) => {
   e.stopPropagation();
   if (b.dataset.character !== characterId || modelStatus !== 'loading') loadCharacter(b.dataset.character);
+  askWhoFor(b.dataset.character);
 }));
+// A phone gets passed around: when a family member's phone switches to another family
+// member's runner, ask whether that person is playing now, so the score goes under the
+// right name. Guests can run as anyone, so they're never asked.
+const raEl = document.getElementById('runner-ask');
+let raFor = null, raTimer = 0;
+function askWhoFor(id) {
+  const p = Players.current();
+  if (!raEl || !p?.family || p.family === id || !Players.FAMILY.includes(id) || !CONFIG.characters[id]) { hideAsk(); return; }
+  raFor = id;
+  const name = CONFIG.characters[id].name;
+  document.getElementById('ra-q').textContent = `Playing as ${name} now?`;
+  document.getElementById('ra-yes').textContent = `Yes, I'm ${name}`;
+  document.getElementById('ra-no').textContent = `No, still ${p.name}`;
+  raEl.classList.remove('hidden');
+  clearTimeout(raTimer); raTimer = setTimeout(hideAsk, 12000);
+}
+function hideAsk() { raEl?.classList.add('hidden'); raFor = null; clearTimeout(raTimer); }
+raEl?.addEventListener('pointerdown', (e) => e.stopPropagation());
+raEl?.addEventListener('click', (e) => e.stopPropagation());
+document.getElementById('ra-yes')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (raFor) {
+    const name = CONFIG.characters[raFor].name;
+    Players.choose(name, raFor);
+    renderWhoChip();
+    if (party.code) party.rename(name, Players.current().pid);
+  }
+  hideAsk();
+});
+document.getElementById('ra-no')?.addEventListener('click', (e) => { e.stopPropagation(); hideAsk(); });
 if (CONFIG.playerModel) loadCharacter(characterId);
 
 

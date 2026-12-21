@@ -58,6 +58,13 @@ export class PartyClient {
     await DB.patch(`rooms/${this.code}/players/${this.uid}`, { runner }).catch(() => {});
   }
 
+  // The phone changed hands: same seat in the room, new name.
+  async rename(name, pid) {
+    if (!this.code) return;
+    Object.assign(this.player, { name, pid });
+    await DB.patch(`rooms/${this.code}/players/${this.uid}`, { name, pid }).catch(() => {});
+  }
+
   async leave() {
     const { code, uid } = this;
     this.w?.stop(); this.w = null; this.room = null; this.code = null;

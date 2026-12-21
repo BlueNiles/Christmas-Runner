@@ -165,6 +165,14 @@
     .m-holiday .mission:not(.current):not(.done) { opacity:.55; }
     #over-missions { margin-top:2px; }
     #over-missions .mission { padding:7px 12px; }
+    #runner-ask { position:fixed; left:0; right:0; margin:0 auto; width:min(360px, calc(100% - 24px)); top:calc(max(12px, env(safe-area-inset-top)) + 58px); z-index:7;
+      background:#1d1530ee; border:2px solid #ffd23f; border-radius:16px; padding:12px 14px; color:#fff; font:700 15px system-ui, sans-serif; text-align:center;
+      box-shadow:0 8px 30px #0008; pointer-events:auto; touch-action:manipulation; }
+    #runner-ask.hidden { display:none; }
+    #runner-ask .ra-row { display:flex; gap:8px; margin-top:10px; }
+    #runner-ask button { flex:1; border:0; border-radius:12px; padding:10px 8px; font:800 14px system-ui, sans-serif; cursor:pointer; touch-action:manipulation; }
+    #runner-ask .ra-yes { background:#ffd23f; color:#2a1a00; }
+    #runner-ask .ra-no { background:#ffffff22; color:#fff; }
     #toast { position:fixed; top:calc(max(12px, env(safe-area-inset-top)) + 58px); left:0; right:0; margin:0 auto; width:max-content; z-index:5; display:flex; gap:10px; align-items:center;
       transform:translateY(-20px); opacity:0; pointer-events:none; background:linear-gradient(180deg, #1f7a4d, #145a38); border:2px solid #7dffa8;
       border-radius:999px; padding:8px 16px; font:800 14px system-ui, sans-serif; box-shadow:0 6px 18px #0006; max-width:92vw; transition:transform .25s, opacity .25s; }
@@ -417,6 +425,10 @@
     <button class="btn" id="rr-back">Back to the room</button>
   </div>
   <div id="toast"></div>
+  <div id="runner-ask" class="hidden" role="dialog" aria-live="polite">
+    <div id="ra-q">Playing as Hoka now?</div>
+    <div class="ra-row"><button class="ra-yes" id="ra-yes">Yes, I'm Hoka</button><button class="ra-no" id="ra-no">No, still L</button></div>
+  </div>
   <div id="woof">Woof!</div>
 
   <div id="loading">Loading…</div>
