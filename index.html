@@ -21,6 +21,11 @@
       touch-action: none; -webkit-touch-callout: none;
     }
     #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    /* phones: typing in name/code boxes needs text selection back on (iPhone blocks typing without it) */
+    input { -webkit-user-select: text; user-select: text; touch-action: manipulation; }
+    /* tall screens must scroll with a finger (the game itself turns touch scrolling off) */
+    #who, #party, #race-res, #outfits, #missions, #scores { touch-action: pan-y; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+    .who-card, .who-chips button, .pt-start .btn, #pt-join-btn, #who-go, .linkish { touch-action: manipulation; pointer-events: auto; }
 
     .hud {
       position: fixed; top: max(12px, env(safe-area-inset-top)); left: 12px; right: 12px;
