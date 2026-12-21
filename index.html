@@ -203,6 +203,49 @@
     .of-card button.buy { background: #ffd23f; color: #3b2400; }
     .of-card button.off { background: #ffffff30; color: #fff; }
     .of-card button:disabled { opacity: .45; cursor: default; }
+    .who-chip { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 6px 14px 6px 6px; border-radius: 999px;
+      border: 2px solid #ffffff30; background: #00000055; color: #fff; font: 700 14px system-ui, sans-serif; cursor: pointer; text-align: left; }
+    .who-chip small { display: block; font-size: 10px; opacity: .7; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+    .who-chip b { font-size: 16px; }
+    .who-face { width: 38px; height: 38px; border-radius: 50%; background: #ffffff22 center/cover no-repeat; display: grid; place-items: center; font-size: 20px; }
+    .who-edit { margin-left: 4px; font-size: 12px; color: #ffd23f; }
+    #who { justify-content: flex-start; overflow-y: auto; padding-top: max(24px, env(safe-area-inset-top)); z-index: 4;
+      background: radial-gradient(120% 60% at 50% 0%, #2a5a7a 0%, transparent 60%), linear-gradient(180deg, #14244a, #0a0f22); }
+    .who-grid { width: min(460px, 100%); display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .who-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 4px; border-radius: 16px; cursor: pointer;
+      background: linear-gradient(180deg, #2d3f73, #18224a); border: 2px solid #ffffff1c; color: #fff; font: 800 14px system-ui, sans-serif; }
+    .who-card.on { border-color: #ffd23f; box-shadow: 0 0 0 3px #ffd23f40; }
+    .who-card img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; background: #ffffff18; }
+    .who-chips { width: min(460px, 100%); display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+    .who-chips button { border: 2px solid #ffffff30; background: #ffffff14; color: #fff; border-radius: 999px; padding: 8px 14px; font: 800 14px system-ui, sans-serif; cursor: pointer; }
+    .who-chips button.on { border-color: #ffd23f; background: #ffd23f30; }
+    .who-guest { display: flex; gap: 8px; width: min(460px, 100%); }
+    .who-guest input { flex: 1; min-width: 0; border-radius: 14px; border: 2px solid #ffffff40; background: #00000055; color: #fff; padding: 12px 14px; font: 700 17px system-ui, sans-serif; }
+    .btn.small { padding: 10px 16px; font-size: 16px; animation: none; }
+    .who-why { color: #ffb4a8; font: 700 14px system-ui, sans-serif; min-height: 1em; margin: 0; text-align: center; }
+    .party-btn { background: linear-gradient(180deg, #ff5fa2, #d43a7f) !important; color: #fff !important; }
+    #party { justify-content: flex-start; overflow-y: auto; padding-top: max(24px, env(safe-area-inset-top)); z-index: 4;
+      background: radial-gradient(120% 60% at 50% 0%, #7a2a5a 0%, transparent 60%), linear-gradient(180deg, #2a1240, #0d0a1f); }
+    .pt-view { display: flex; flex-direction: column; align-items: center; gap: 12px; width: min(460px, 100%); }
+    .pt-view.hidden { display: none; }
+    #pt-code { text-transform: uppercase; letter-spacing: .3em; text-align: center; font-size: 24px; }
+    .pt-small { font-size: 13px; opacity: .85; margin: 0; }
+    .linkish { background: none; border: 0; color: #ffd23f; font: inherit; font-weight: 800; text-decoration: underline; cursor: pointer; padding: 0; }
+    .pt-code { font: 800 18px system-ui, sans-serif; } .pt-code b { font-size: 40px; letter-spacing: .15em; color: #ffd23f; margin-left: 8px; }
+    .pt-players { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+    .pt-player { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 74px; font: 800 13px system-ui, sans-serif; text-align: center; }
+    .pt-player img { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; background: #ffffff18; border: 3px solid #ffffff30; }
+    .pt-player.me img { border-color: #ffd23f; }
+    .pt-start { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+    .race-hud { margin-top: 6px; display: flex; gap: 8px; align-items: center; font: 900 18px system-ui, sans-serif; }
+    .race-hud #race-pos { font-size: 14px; opacity: .9; }
+    .race-count { position: fixed; inset: 0; z-index: 6; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none;
+      background: radial-gradient(circle, #0008, transparent 70%); color: #ffd23f; }
+    .race-count.hidden { display: none; }
+    #race-count-n { font: italic 900 clamp(120px, 40vw, 260px)/1 system-ui, sans-serif; text-shadow: 0 10px 0 #e2541b, 0 20px 40px #000a; }
+    #race-count small { font: 800 20px system-ui, sans-serif; color: #fff; margin-top: 16px; }
+    #race-res { z-index: 5; justify-content: flex-start; overflow-y: auto; padding-top: max(40px, env(safe-area-inset-top)); }
+    .sc-row .sc-out { opacity: .5; }
     #woof { position: fixed; z-index: 4; pointer-events: none; transform: translate(-50%, -100%); opacity: 0;
       font: 900 italic 18px system-ui, sans-serif; color: #3b2400; background: #fff6dc; border: 2px solid #3b2400; border-radius: 14px; padding: 3px 10px; }
     #woof::after { content: ''; position: absolute; left: 50%; bottom: -8px; border: 6px solid transparent; border-top-color: #3b2400; transform: translateX(-50%); }
@@ -224,7 +267,7 @@
   <canvas id="game"></canvas>
 
   <div class="hud">
-    <div><div class="pill" id="score-hud">0</div><div class="pill" id="season-hud">Halloween</div><div class="season-track"><div id="season-progress"></div></div></div>
+    <div><div class="pill" id="score-hud">0</div><div class="pill" id="season-hud">Halloween</div><div class="season-track"><div id="season-progress"></div></div><div class="pill race-hud hidden" id="race-hud"><b id="race-clock">3:00</b><span id="race-pos"></span></div></div>
     <div class="right">
       <div class="top-row">
         <div class="pill"><div class="coin-dot"></div><span id="coins-hud">0</span></div>
@@ -243,6 +286,7 @@
       <button class="missions-btn" id="missions-btn"><b>★ <span id="menu-stars">0</span></b> &nbsp;Missions</button>
       <button class="missions-btn" id="scores-btn"><b>&#127942;</b> &nbsp;High Scores</button>
       <button class="missions-btn" id="outfits-btn"><b>&#127913;</b> &nbsp;Outfits</button>
+      <button class="missions-btn party-btn" id="party-btn"><b>&#127881;</b> &nbsp;Play Together</button>
     </div>
     <p class="subtitle intro">Run through the holidays: Halloween, Day of the Dead, Thanksgiving, Christmas and Easter. Dodge trains, jump barriers, slide under signs and collect candy.</p>
     <div class="choose">Choose your runner</div>
@@ -261,6 +305,7 @@
       <div class="choose">Start in</div>
       <div id="start-holiday" role="group" aria-label="Choose where to start"></div>
     </div>
+    <button class="who-chip" id="who-btn" type="button"><span class="who-face" id="who-face"></span><span><small>Playing as</small><b id="who-name">Who's playing?</b></span><span class="who-edit">Change</span></button>
     <button class="btn" id="play-btn">Tap to play</button>
     <div class="keys">
       <b class="kb">← → / A D</b><span>Swipe left / right to change lanes</span>
@@ -286,6 +331,7 @@
     <div class="m-list" id="over-missions"></div>
     <button class="btn" id="again-btn">Play again</button>
     <div class="menu-row"><button class="btn secondary" id="over-missions-btn">Missions</button><button class="btn secondary" id="over-scores-btn">High Scores</button></div>
+    <button class="btn secondary" id="share-btn">&#128228; Share my score</button>
   </div>
 
   <div class="overlay hidden" id="missions">
@@ -318,6 +364,50 @@
     <div class="of-grid" id="of-grid"></div>
     <p class="subtitle" style="font-size:13px;opacity:.8">Earn stars by finishing missions. Buy an outfit once, and any runner can wear it.</p>
     <button class="btn" id="outfits-close">Back</button>
+  </div>
+  <div class="overlay hidden" id="who">
+    <div class="m-head"><h2>WHO'S PLAYING?</h2></div>
+    <div class="m-section">Family</div>
+    <div class="who-grid" id="who-family"></div>
+    <div class="m-section" id="who-recent-h">Played on this device</div>
+    <div class="who-chips" id="who-recent"></div>
+    <div class="m-section">Guest</div>
+    <div class="who-guest">
+      <input id="who-input" maxlength="12" autocomplete="off" autocapitalize="words" placeholder="Type your name" />
+      <button class="btn small" id="who-go">I'm a guest</button>
+    </div>
+    <p class="who-why" id="who-why"></p>
+    <p class="subtitle" style="font-size:13px;opacity:.8">Guests pick any runner on the next screen.</p>
+    <button class="btn secondary" id="who-close">Back</button>
+  </div>
+  <div class="overlay hidden" id="party">
+    <div class="m-head"><h2>PLAY TOGETHER</h2></div>
+    <div id="pt-join" class="pt-view">
+      <p class="subtitle">Scan the QR code on the TV with your phone's camera, or type the room code from the TV:</p>
+      <div class="who-guest"><input id="pt-code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD" /><button class="btn small" id="pt-join-btn">Join</button></div>
+      <p class="who-why" id="pt-why"></p>
+      <p class="subtitle pt-small">No TV handy? <button class="linkish" id="pt-make">Make a room on this phone</button> and the others join with its code.</p>
+    </div>
+    <div id="pt-lobby" class="pt-view hidden">
+      <div class="pt-code">Room <b id="pt-room">----</b></div>
+      <p class="subtitle pt-small" id="pt-status"></p>
+      <div class="pt-players" id="pt-players"></div>
+      <div class="pt-start">
+        <button class="btn small" data-mode="timed">&#9201; Timed race (3 min)</button>
+        <button class="btn small secondary" data-mode="last">&#127942; Last one standing</button>
+      </div>
+      <p class="subtitle pt-small" id="pt-board-h">Tonight's best</p>
+      <div class="sc-list" id="pt-board"></div>
+      <button class="btn secondary small" id="pt-runner">Change my runner</button>
+    </div>
+    <button class="btn secondary" id="pt-leave">Back</button>
+  </div>
+  <div class="race-count hidden" id="race-count"><div id="race-count-n">3</div><small id="race-count-mode"></small></div>
+  <div class="overlay hidden" id="race-res">
+    <div class="title" id="rr-title" style="font-size: clamp(34px, 8vw, 60px)">TIME'S UP!</div>
+    <p class="subtitle" id="rr-sub"></p>
+    <div class="sc-list" id="rr-list"></div>
+    <button class="btn" id="rr-back">Back to the room</button>
   </div>
   <div id="toast"></div>
   <div id="woof">Woof!</div>

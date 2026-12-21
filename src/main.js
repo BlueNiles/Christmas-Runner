@@ -6,6 +6,8 @@ import { TrainFleet } from './trains.js';
 import { attachSkateboard, addCapBrim, makeRideBoard } from './skateboard.js';
 import { BoardPickups } from './powerup.js';
 import * as Scores from './leaderboard.js';
+import * as Players from './players.js';
+import { PartyClient, MODES, standings } from './party.js';
 import { OUTFITS, wearOutfit, outfitState } from './outfits.js';
 import { BonusHouses } from './bonushouses.js';
 import { Chaser, playBark, loadBark } from './chaser.js';
@@ -63,13 +65,25 @@ const ROLL_H = 1.1; // L's slide pose is ~1.15 m tall; overhead signs start at 1
 const TOP_SNAP = 0.45; // how far below a train roof you can be and still land on it
 
 const laneX = (l) => (l - 1) * LANE_W;
-const rand = (a, b) => a + Math.random() * (b - a);
-const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+// The course (rows of obstacles, coins and skateboards) draws from rng(). In a race every
+// phone seeds it with the race's number, so everyone gets exactly the same track. Looks-only
+// randomness keeps using Math.random so it can never knock the course out of step.
+let rng = Math.random;
+function mulberry32(a) {
+  return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function setCourseSeed(seed) { rng = seed == null ? Math.random : mulberry32(seed); }
+// set by party races before a run starts (null: a normal run with a random course)
+const raceSetup = { seed: null };
+const courseLog = []; // what this run's course has spawned so far (tests compare two phones)
+const rand = (a, b) => a + rng() * (b - a);
+const pick = (arr) => arr[Math.floor(rng() * arr.length)];
+const pickAny = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const damp = (k, dt) => 1 - Math.exp(-k * dt);
 function shuffle(a) {
   for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(rng() * (i + 1));
     [a[i], a[j]] = [a[j], a[i]];
   }
   return a;
@@ -77,7 +91,7 @@ function shuffle(a) {
 function weighted(weights) {
   let total = 0;
   for (const k in weights) total += weights[k];
-  let r = Math.random() * total;
+  let r = rng() * total;
   for (const k in weights) {
     r -= weights[k];
     if (r <= 0 && weights[k] > 0) return k;
@@ -271,7 +285,7 @@ function makeTrain(L, withRamp, moving, theme) {
   });
   const [body, detail, ramp] = g.children;
   body.geometry = cached('tb' + L, () => P.trainBodyGeo(L));
-  body.material = pick({ christmas: MAT.trainsChristmas, dead: MAT.trainsDead, thanksgiving: MAT.trainsThanksgiving, easter: MAT.trainsEaster }[theme] || MAT.trainsHalloween);
+  body.material = pickAny({ christmas: MAT.trainsChristmas, dead: MAT.trainsDead, thanksgiving: MAT.trainsThanksgiving, easter: MAT.trainsEaster }[theme] || MAT.trainsHalloween);
   detail.geometry = cached(`td${L}${theme}${moving}`, () => P.trainDetailGeo(L, theme, moving));
   // The Meshy trains when they have loaded; the simple box trains until then.
   const fancy = trains.build(g, L, moving, theme);
@@ -383,6 +397,7 @@ function inPlaceJump(clip, restHips) {
   return jump;
 }
 const characterCache = new Map(); // id -> prepared glb record
+let onRunnerPicked = null; // set by Play Together: tell the room when you switch runner
 let characterId = (() => { try { return localStorage.getItem('holidayRushCharacter') || 'L'; } catch { return 'L'; } })();
 if (!CONFIG.characters[characterId]) characterId = 'L';
 function useCharacter(rec) {
@@ -392,6 +407,7 @@ function useCharacter(rec) {
 }
 function loadCharacter(id) {
   characterId = id;
+  onRunnerPicked?.(id);
   try { localStorage.setItem('holidayRushCharacter', id); } catch { /* private mode */ }
   document.querySelectorAll('[data-character]').forEach((b) => {
     const on = b.dataset.character === id;
@@ -708,10 +724,12 @@ function resetGame() {
     px: 0, py: 0, pz: 0, vy: 0, lane: 1, prevLane: 1,
     speed: CONFIG.startSpeed, grounded: true, rollTimer: 0, landTimer: 0, lean: 0, stumbleTimer: 0,
     crashTimer: 0, shake: 0, phase: 0, coins: 0, score: 0, nextRowZ: -45,
-    laneEnd: [Infinity, Infinity, Infinity],
+    laneEnd: [Infinity, Infinity, Infinity], raceSeed: raceSetup.seed,
   });
+  setCourseSeed(raceSetup.seed);
+  courseLog.length = 0;
   // start at the beginning of the chosen holiday; the score counts from here
-  G.startD = startPick.index * HOLIDAY.length;
+  G.startD = (raceSetup.seed != null ? 0 : startPick.index) * HOLIDAY.length; // races start in Halloween
   G.pz = -G.startD; G.nextRowZ = G.pz - 45;
   for (let i = 0; i < NUM_TILES; i++) {
     tileZ[i] = Math.round(G.pz / TILE_LEN) * TILE_LEN + TILE_LEN - i * TILE_LEN;
@@ -733,6 +751,7 @@ function resetGame() {
 
 function startGame() {
   if (modelStatus === 'loading' || missionsOpen) return;
+  if (party.code && !race.on) { openParty(); return; }
   ensureAudio();
   resetGame();
   G.state = 'playing';
@@ -746,7 +765,7 @@ function startGame() {
 }
 
 function pauseGame() {
-  if (G.state !== 'playing') return;
+  if (G.state !== 'playing' || race.on) return;
   G.state = 'paused';
   ui.paused.classList.remove('hidden');
   ui.pauseBtn.textContent = '\u25B6';
@@ -769,6 +788,7 @@ function quitToMenu() {
 }
 
 function gameOver() {
+  if (race.on) { raceOut(); return; }
   G.state = 'over';
   ui.pauseBtn.classList.add('hidden');
   G.overAt = performance.now();
@@ -802,7 +822,7 @@ function crash() {
   if (G.state !== 'playing' || testInvincible) return;
   if (G.ride > 0) endRide();
   G.state = 'crashed';
-  G.crashTimer = 0.9;
+  G.crashTimer = race.on && race.mode === 'timed' ? 2.4 : 0.9; // timed race: lose a few seconds, then run on
   G.shake = 0.6;
   flash(0.55);
   beep(160, 0.45, 'sawtooth', 0.07, 0.35);
@@ -810,7 +830,7 @@ function crash() {
 
 function stumble() {
   if (testInvincible) return;
-  const perroChasing = characterId !== 'Perro' && chaser.chasing(chaseClock);
+  const perroChasing = characterId !== 'Perro' && !race.on && chaser.chasing(chaseClock);
   if (G.stumbleTimer > 0) {
     // second bump: if Perro is on your heels he catches you
     if (perroChasing) caught(); else crash();
@@ -821,7 +841,7 @@ function stumble() {
   flash(0.3);
   beep(220, 0.2, 'triangle', 0.06, 0.6);
   // Perro closes in if he's already chasing, or comes running up from behind
-  if (characterId !== 'Perro') {
+  if (characterId !== 'Perro' && !race.on) {
     if (perroChasing) chaser.closeIn(chaseClock);
     else if (!chaser.active) chaser.start(chaseClock, { behind: { x: G.px, z: G.pz }, chase: 3.6, side: G.px >= 0 ? 1 : -1 });
   }
@@ -918,6 +938,7 @@ function spawnObstacle(type, lane, z) {
   o.prevZMax = o.zMax;
   o.poolKind = o.train ? 'train' : o.mesh.userData.kind;
   obstacles.push(o);
+  if (courseLog.length < 400) courseLog.push([type, lane, Math.round(z)]);
   G.laneEnd[lane] = Math.min(G.laneEnd[lane], o.zMin);
   return o;
 }
@@ -931,7 +952,7 @@ function spawnRow(z) {
 
   let hardCount = free.filter((f) => !f).length; // lanes still occupied by long trains
   const middleBusy = !free[1];
-  const r = Math.random();
+  const r = rng();
   const wanted = r < 0.38 - 0.12 * diff ? 1 : r < 0.85 ? 2 : 3;
 
   const placed = [];
@@ -950,7 +971,7 @@ function spawnRow(z) {
   }
   placeCoins(z, placed, free);
   // now and then a skateboard floats over a free lane (not right in front of a train)
-  if (dist - lastPickupD > RIDE.every && dist > 150 && Math.random() < 0.3) {
+  if (dist - lastPickupD > RIDE.every && dist > 150 && rng() < 0.3) {
     const used = new Set(placed.map((o) => o.lane));
     const lane = [0, 1, 2].find((l) => free[l] && !used.has(l) && !obstacles.some((o) => o.lane === l && o.zMax > z - 30 && o.zMin < z + 4));
     if (lane !== undefined) { pickups.spawn(laneX(lane), z); lastPickupD = dist; }
@@ -958,7 +979,7 @@ function spawnRow(z) {
 }
 
 function placeCoins(z, placed, free) {
-  if (Math.random() < 0.2) return;
+  if (rng() < 0.2) return;
   const options = [];
   for (let l = 0; l < 3; l++) {
     const o = placed.find((p) => p.lane === l);
@@ -994,7 +1015,10 @@ function inHouseZone(d) {
 function spawnAhead() {
   while (G.nextRowZ > G.pz - SPAWN_AHEAD) {
     if (!inHouseZone(-G.nextRowZ)) spawnRow(G.nextRowZ);
-    G.nextRowZ -= rand(17, 25) + G.speed * 0.35;
+    // in a race the gap comes from distance (not the runner's current speed), so a runner who
+    // stumbled still meets exactly the same course
+    const sp = G.raceSeed != null ? Math.min(CONFIG.maxSpeed, Math.sqrt(CONFIG.startSpeed ** 2 + 2 * CONFIG.acceleration * Math.max(0, -G.nextRowZ - (G.startD || 0)))) : G.speed;
+    G.nextRowZ -= rand(17, 25) + sp * 0.35;
   }
 }
 
@@ -1151,8 +1175,8 @@ let scoresTab = 'all';
 const portraitURL = (id) => document.querySelector(`.pick[data-character="${id}"] img`)?.src || '';
 const escHTML = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function scoreRows(rows, { compact = false } = {}) {
-  const me = Scores.myUid();
-  return rows.map((r, i) => `<div class="sc-row${i === 0 ? ' first' : ''}${r.uid === me ? ' me' : ''}">
+  const me = Scores.myUid(), mine = Players.current()?.pid;
+  return rows.map((r, i) => `<div class="sc-row${i === 0 ? ' first' : ''}${r.uid === me && (!r.pid || r.pid === mine) ? ' me' : ''}">
     <div class="sc-rank">${i === 0 ? '&#128081;' : i + 1}</div><img src="${portraitURL(r.character)}" alt="">
     <div class="sc-name">${escHTML(r.name)}${compact ? '' : `<small>${escHTML(r.character)} · reached ${escHTML(r.holiday)}</small>`}</div>
     <div class="sc-score">${r.score}</div></div>`).join('');
@@ -1196,7 +1220,7 @@ function askName() {
       e.stopPropagation();
       const c = Scores.cleanName(input.value);
       if (!c.ok) { why.textContent = c.why; return; }
-      Scores.saveName(c.name); done(c.name);
+      Players.choose(c.name); renderWhoChip(); done(c.name);
     };
     document.getElementById('name-skip').onclick = (e) => { e.stopPropagation(); done(''); };
     nameDlg.onclick = (e) => e.stopPropagation();
@@ -1207,19 +1231,288 @@ function askName() {
 async function postRun() {
   overBoard.innerHTML = '';
   if (!Scores.enabled() || G.testRun || G.score <= 0) return;
-  const rec = { score: G.score, coins: G.coins, character: characterId, holiday: HOLIDAY_NAME[holiday.f < 0.5 ? holiday.cur : holiday.next] || 'Halloween', secs: G.runSecs || 0 };
-  let name = Scores.savedName();
+  const rec = { score: G.score, coins: G.coins, character: characterId, holiday: runHoliday(), secs: G.runSecs || 0 };
+  let name = Players.current()?.name;
   if (!name) name = await askName();
   if (!name) return;
   overBoard.textContent = 'Posting your score…';
   const ok = await Scores.submit({ ...rec, name });
   try {
     const rows = await Scores.top('week', 10);
-    const me = Scores.myUid(), i = rows.findIndex((r) => r.uid === me);
+    const me = Scores.myUid(), pid = Scores.pidOf(name), i = rows.findIndex((r) => r.uid === me && r.pid === pid);
     overBoard.innerHTML = (i >= 0 ? `<div style="margin-bottom:6px">You're <b>#${i + 1}</b> this week!</div>` : `<div style="margin-bottom:6px">This week's top 3</div>`) + scoreRows(rows.slice(0, 3), { compact: true });
   } catch { overBoard.textContent = ok ? '' : 'Score saved. It will post when you’re back online.'; }
 }
 Scores.retryPending();
+
+// ---------------------------------------------------------------- share a run
+const GAME_URL = 'https://blueniles.github.io/Christmas-Runner/';
+const runHoliday = () => HOLIDAY_NAME[holiday.f < 0.5 ? holiday.cur : holiday.next] || 'Halloween';
+function loadImg(src) { return new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; }); }
+async function scoreCard({ name, score, runner, reached }) {
+  const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#4b2a8a'); bg.addColorStop(0.55, '#231552'); bg.addColorStop(1, '#0f0b26');
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 70; i++) { g.fillStyle = `rgba(255,255,255,${0.15 + (i % 5) * 0.08})`; g.beginPath(); g.arc((i * 397) % W, (i * 211) % (H * 0.6), 2 + (i % 3), 0, 7); g.fill(); }
+  g.textAlign = 'center';
+  const title = (txt, y, size) => { g.font = `italic 900 ${size}px system-ui, sans-serif`; g.fillStyle = '#e2541b'; g.fillText(txt, W / 2, y + size * 0.08); g.fillStyle = '#ffd23f'; g.fillText(txt, W / 2, y); };
+  title('HOLIDAY', 170, 120); title('RUSH', 290, 120);
+  const img = await loadImg(portraitURL(runner));
+  const cx = W / 2, cy = 560, r = 190;
+  g.save(); g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fillStyle = '#ffffff22'; g.fill(); g.clip();
+  if (img) { const s = Math.max((2 * r) / img.width, (2 * r) / img.height); g.drawImage(img, cx - img.width * s / 2, cy - img.height * s / 2, img.width * s, img.height * s); }
+  g.restore(); g.lineWidth = 10; g.strokeStyle = '#ffd23f'; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.stroke();
+  g.fillStyle = '#fff'; g.font = '800 64px system-ui, sans-serif'; g.fillText(name || CONFIG.characters[runner]?.name || 'Me', W / 2, 840);
+  g.font = '900 170px system-ui, sans-serif'; g.fillStyle = '#ffd23f'; g.fillText(score.toLocaleString(), W / 2, 1010);
+  g.font = '700 48px system-ui, sans-serif'; g.fillStyle = '#ffffffcc'; g.fillText(`metres as ${CONFIG.characters[runner]?.name || runner} \u00b7 reached ${reached}`, W / 2, 1080);
+  g.fillStyle = '#ffffff18'; g.fillRect(0, H - 170, W, 170);
+  g.font = '800 52px system-ui, sans-serif'; g.fillStyle = '#fff'; g.fillText('Can you beat me?', W / 2, H - 98);
+  g.font = '600 34px system-ui, sans-serif'; g.fillStyle = '#ffffffaa'; g.fillText(GAME_URL.replace('https://', ''), W / 2, H - 44);
+  return new Promise((res) => c.toBlob(res, 'image/png'));
+}
+async function shareRun(e) {
+  e?.stopPropagation();
+  const p = Players.current(), reached = runHoliday();
+  const who = p?.name ? `${p.name} ran` : 'I ran';
+  const text = `${who} ${G.score.toLocaleString()} m as ${CONFIG.characters[characterId].name} and reached ${reached} in Holiday Rush! Can you beat it?`;
+  try {
+    const blob = await scoreCard({ name: p?.name, score: G.score, runner: characterId, reached });
+    const file = blob && new File([blob], 'holiday-rush-score.png', { type: 'image/png' });
+    if (file && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], text: `${text} ${GAME_URL}` }); return; }
+    if (navigator.share) { await navigator.share({ text, url: GAME_URL }); return; }
+    await navigator.clipboard.writeText(`${text} ${GAME_URL}`);
+    toast(toastEl, { text: 'Copied! Paste it anywhere to share.' });
+  } catch (err) {
+    if (err?.name !== 'AbortError') toast(toastEl, { text: 'Sharing didn\u2019t work here. Try the link: ' + GAME_URL.replace('https://', '') });
+  }
+}
+{ const b = document.getElementById('share-btn'); b.addEventListener('pointerdown', (e) => e.stopPropagation()); b.addEventListener('click', shareRun); }
+
+// ---------------------------------------------------------------- play together (party rooms and races)
+const partyEl = document.getElementById('party'), ptJoin = document.getElementById('pt-join'), ptLobby = document.getElementById('pt-lobby');
+const raceHud = document.getElementById('race-hud'), raceCount = document.getElementById('race-count'), raceRes = document.getElementById('race-res');
+const race = { on: false, started: false, ended: false, out: false, mode: 'timed', secs: 180, startAt: 0, raceNo: 0, won: false };
+const party = new PartyClient({ onRoom: onRoomChange, onStatus: (st) => { document.getElementById('pt-status').textContent = st === 'live' ? '' : st === 'offline' ? 'Not connected. Check the internet.' : 'Reconnecting…'; } });
+const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 > 10 && n % 100 < 14) ? 0 : n % 10] || 'th');
+const ROOM_KEY = 'holidayRushRoom';
+
+function showPartyView(inRoom) {
+  ptJoin.classList.toggle('hidden', inRoom); ptLobby.classList.toggle('hidden', !inRoom);
+  document.getElementById('pt-leave').textContent = inRoom ? 'Leave the room' : 'Back';
+}
+function openParty(e, code) {
+  e?.stopPropagation?.();
+  if (!Players.current()) { whoAfter = () => openParty(null, code); openWho(); return; }
+  if (!Scores.enabled()) { toast(toastEl, { text: 'Play Together needs the internet.' }); return; }
+  missionsOpen = true;
+  partyEl.classList.remove('hidden');
+  showPartyView(!!party.code);
+  if (party.code) renderLobby(); else { document.getElementById('pt-why').textContent = ''; if (code) { document.getElementById('pt-code').value = code; joinRoom(code); } }
+}
+function closeParty(e) { e?.stopPropagation(); partyEl.classList.add('hidden'); setTimeout(() => { missionsOpen = false; }, 50); }
+async function joinRoom(code) {
+  const why = document.getElementById('pt-why'), p = Players.current();
+  why.textContent = 'Joining…';
+  try {
+    const c = await party.join(code, { name: p.name, pid: p.pid, runner: characterId });
+    try { localStorage.setItem(ROOM_KEY, JSON.stringify({ code: c, at: Date.now() })); } catch { /* private mode */ }
+    why.textContent = ''; showPartyView(true); renderLobby();
+  } catch (err) { why.textContent = err.message || 'Could not join. Check the code and the internet.'; }
+}
+async function leaveRoom() {
+  await party.leave();
+  try { localStorage.removeItem(ROOM_KEY); } catch { /* private mode */ }
+  race.on = false; raceSetup.seed = null;
+  showPartyView(false);
+}
+function renderLobby() {
+  const room = party.room || {}, meta = room.meta || {};
+  document.getElementById('pt-room').textContent = party.code || '----';
+  const players = Object.entries(room.players || {});
+  document.getElementById('pt-players').innerHTML = players.map(([uid, p]) =>
+    `<div class="pt-player${uid === party.uid ? ' me' : ''}"><img src="${portraitURL(p.runner)}" alt="">${escHTML(p.name)}</div>`).join('') || '<p class="subtitle pt-small">Waiting for players…</p>';
+  const running = (meta.state === 'countdown') && party.serverNow() < meta.startAt + (meta.secs || 180) * 1000;
+  ptLobby.querySelector('.pt-start').style.display = running ? 'none' : '';
+  if (running) document.getElementById('pt-status').textContent = 'A race is running. You can join the next one!';
+  const board = Object.values(room.board || {}).sort((a, b) => b.best - a.best).slice(0, 8);
+  document.getElementById('pt-board-h').style.display = board.length ? '' : 'none';
+  document.getElementById('pt-board').innerHTML = board.map((r, i) => `<div class="sc-row${i === 0 ? ' first' : ''}"><div class="sc-rank">${i === 0 ? '&#128081;' : i + 1}</div><img src="${portraitURL(r.runner)}" alt=""><div class="sc-name">${escHTML(r.name)}<small>${r.wins ? r.wins + ' win' + (r.wins > 1 ? 's' : '') + ' · ' : ''}${r.races} race${r.races > 1 ? 's' : ''}</small></div><div class="sc-score">${r.best}</div></div>`).join('');
+}
+function onRoomChange(room) {
+  const meta = room?.meta;
+  if (!meta) return;
+  if (!partyEl.classList.contains('hidden')) renderLobby();
+  // a new race: everyone in the room counts down together (unless it has already started)
+  if (meta.state === 'countdown' && meta.raceNo !== race.raceNo && party.serverNow() < meta.startAt - 500 && !race.on && G.state === 'menu') beginCountdown(meta);
+  if (race.on && race.ended) renderResults();
+}
+function beginCountdown(meta) {
+  Object.assign(race, { on: true, started: false, ended: false, out: false, won: false, mode: meta.mode || 'timed', secs: meta.secs || 180, startAt: meta.startAt, raceNo: meta.raceNo });
+  raceSetup.seed = meta.seed;
+  closeParty(); closeWho();
+  ui.menu.classList.add('hidden');
+  document.getElementById('race-count-mode').textContent = MODES[race.mode]?.label || '';
+  raceCount.classList.remove('hidden');
+  resetGame(); // build the race course behind the countdown
+  ensureAudio();
+}
+function raceTick() {
+  const now = party.serverNow();
+  if (!race.started) {
+    const left = race.startAt - now, n = Math.ceil(left / 1000);
+    const el = document.getElementById('race-count-n'), txt = n > 0 ? String(Math.min(n, 5)) : 'GO!';
+    if (el.textContent !== txt) { el.textContent = txt; beep(n > 0 ? 520 : 880, 0.12, 'square', 0.05, n > 0 ? 1 : 1.5); }
+    if (left <= 0 && modelStatus !== 'loading') {
+      race.started = true;
+      setTimeout(() => raceCount.classList.add('hidden'), 600);
+      startGame();
+      ui.pauseBtn.classList.add('hidden');
+      raceHud.classList.remove('hidden');
+    }
+    return;
+  }
+  if (race.ended) return;
+  const alive = G.state === 'playing' || G.state === 'house' || (G.state === 'crashed' && race.mode === 'timed');
+  const d = Math.max(0, -G.pz - (G.startD || 0));
+  party.live(now / 1000, { d: Math.round(d * 10) / 10, lane: G.lane, y: Math.round(G.py * 100) / 100, s: G.rollTimer > 0 ? 1 : 0, a: alive });
+  ghostsUpdate(now);
+  const list = standings(party.room, race.raceNo, race.mode), me = list.findIndex((x) => x.uid === party.uid);
+  if (race.mode === 'timed') {
+    const left = Math.max(0, race.startAt + race.secs * 1000 - now) / 1000;
+    document.getElementById('race-clock').textContent = `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
+    if (left <= 0) raceTimeUp();
+  } else {
+    const running = list.filter((x) => !x.out).length;
+    document.getElementById('race-clock').textContent = `${running} running`;
+  }
+  document.getElementById('race-pos').textContent = me >= 0 && list.length > 1 ? `${ordinal(me + 1)} of ${list.length}` : '';
+}
+function raceRespawn() {
+  G.state = 'playing';
+  runner.root.rotation.x = 0;
+  G.safe = 2.0; G.stumbleTimer = 0; G.shake = 0;
+  playGlbAction('run');
+  toast(toastEl, { text: 'Ouch! Keep running!' });
+}
+async function raceTimeUp() {
+  race.ended = true;
+  G.state = 'over';
+  raceHud.classList.add('hidden');
+  showResults();
+  race.finishP = party.finish({ d: Math.max(0, -G.pz - (G.startD || 0)), alive: true }).catch(() => {});
+  await race.finishP;
+  setTimeout(() => party.markDone(), 1500);
+}
+async function raceOut() {
+  race.ended = true; race.out = true;
+  G.state = 'over';
+  raceHud.classList.add('hidden');
+  showResults();
+  race.finishP = party.finish({ d: Math.max(0, -G.pz - (G.startD || 0)), alive: false, outAt: party.serverNow() }).catch(() => {});
+  await race.finishP;
+}
+function showResults() { ghostsClear(); raceRes.classList.remove('hidden'); renderResults(); }
+function renderResults() {
+  const room = party.room, list = standings(room, race.raceNo, race.mode);
+  const now = party.serverNow();
+  // a runner whose phone stopped sending for 15 s counts as finished
+  const stale = (x) => !x.done && (now - ((room?.live?.[x.uid]?.t) || 0) > 15000);
+  const finished = list.every((x) => x.done || stale(x));
+  const over = finished || room?.meta?.state === 'done' && race.mode === 'timed';
+  if (race.mode === 'last' && finished && room?.meta?.state !== 'done') party.markDone();
+  const me = list.findIndex((x) => x.uid === party.uid);
+  const title = document.getElementById('rr-title'), sub = document.getElementById('rr-sub');
+  if (!over) { title.textContent = race.mode === 'last' ? "YOU'RE OUT!" : "TIME'S UP!"; sub.textContent = 'Waiting for the others to finish…'; }
+  else if (me === 0) { title.textContent = 'YOU WON!'; sub.textContent = list.length > 1 ? `You beat ${list.length - 1} other runner${list.length > 2 ? 's' : ''}!` : ''; if (!race.won) { race.won = true; (race.finishP || Promise.resolve()).then(() => party.addWin()); flash(0.3); beep(880, 0.15, 'triangle', 0.05, 1.5); setTimeout(() => beep(1320, 0.25, 'triangle', 0.05, 1.2), 150); } }
+  else { title.textContent = me > 0 ? `${ordinal(me + 1).toUpperCase()} PLACE` : 'RACE OVER'; sub.textContent = list[0] ? `${list[0].name} won!` : ''; }
+  document.getElementById('rr-list').innerHTML = list.map((r, i) => `<div class="sc-row${i === 0 && over ? ' first' : ''}${r.uid === party.uid ? ' me' : ''}"><div class="sc-rank">${i === 0 && over ? '&#128081;' : i + 1}</div><img src="${portraitURL(r.runner)}" alt=""><div class="sc-name${r.out && race.mode === 'last' ? ' sc-out' : ''}">${escHTML(r.name)}<small>${r.done ? (race.mode === 'last' && r.out ? 'out' : 'finished') : 'still running'}</small></div><div class="sc-score">${r.d}</div></div>`).join('');
+}
+document.getElementById('rr-back').addEventListener('click', (e) => {
+  e.stopPropagation();
+  raceRes.classList.add('hidden');
+  race.on = false; raceSetup.seed = null;
+  G.state = 'over'; quitToMenu();
+  openParty();
+});
+raceRes.addEventListener('click', (e) => e.stopPropagation());
+raceRes.addEventListener('pointerdown', (e) => e.stopPropagation());
+partyEl.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const b = e.target.closest('[data-mode]');
+  if (b && party.code) party.startRace(b.dataset.mode).catch(() => toast(toastEl, { text: 'Could not start the race. Check the internet.' }));
+});
+partyEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+document.getElementById('pt-join-btn').addEventListener('click', (e) => { e.stopPropagation(); joinRoom(document.getElementById('pt-code').value); });
+document.getElementById('pt-code').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') joinRoom(e.target.value); });
+document.getElementById('pt-make').addEventListener('click', async (e) => {
+  e.stopPropagation();
+  const why = document.getElementById('pt-why'); why.textContent = 'Making a room…';
+  try { const code = await PartyClient.create({ host: 'phone' }); await joinRoom(code); } catch (err) { why.textContent = err.message; }
+});
+document.getElementById('pt-leave').addEventListener('click', async (e) => { e.stopPropagation(); if (party.code) await leaveRoom(); else closeParty(); });
+document.getElementById('pt-runner').addEventListener('click', (e) => { e.stopPropagation(); closeParty(); toast(toastEl, { text: 'Pick your runner, then tap Play to go back to the room.' }); });
+onRunnerPicked = (id) => { if (party.code) party.setRunner(id); };
+{ const b = document.getElementById('party-btn'); b.addEventListener('pointerdown', (e) => e.stopPropagation()); b.addEventListener('click', openParty); }
+// Opening the game from the TV's QR code (…?room=ABCD) goes straight to that room.
+{
+  const q = new URLSearchParams(location.search).get('room');
+  let saved = null; try { saved = JSON.parse(localStorage.getItem(ROOM_KEY)); } catch { /* none */ }
+  const code = q || (saved && Date.now() - saved.at < 6 * 3600e3 ? saved.code : null);
+  if (code) setTimeout(() => openParty(null, code.toUpperCase()), 300);
+}
+// ghost runners are added in ghosts.js; these are filled in below
+let ghostsUpdate = () => {}, ghostsClear = () => {};
+
+// ---------------------------------------------------------------- who's playing
+const whoEl = document.getElementById('who');
+function renderWhoChip() {
+  const p = Players.current();
+  document.getElementById('who-name').textContent = p ? p.name : "Who's playing?";
+  const face = document.getElementById('who-face');
+  face.style.backgroundImage = p?.family ? `url("${portraitURL(p.family)}")` : '';
+  face.textContent = p?.family ? '' : p ? p.name[0].toUpperCase() : '?';
+}
+function renderWho() {
+  const p = Players.current();
+  document.getElementById('who-family').innerHTML = Players.FAMILY.filter((id) => CONFIG.characters[id]).map((id) =>
+    `<button class="who-card${p?.family === id ? ' on' : ''}" data-family="${id}"><img src="${portraitURL(id)}" alt="">${escHTML(CONFIG.characters[id].name)}</button>`).join('');
+  const guests = Players.recent().filter((n) => !Players.FAMILY.some((f) => f.toLowerCase() === n.toLowerCase()));
+  document.getElementById('who-recent-h').style.display = guests.length ? '' : 'none';
+  document.getElementById('who-recent').innerHTML = guests.map((n) => `<button class="${p && !p.family && p.name === n ? 'on' : ''}" data-guest="${escHTML(n)}">${escHTML(n)}</button>`).join('');
+  document.getElementById('who-input').value = '';
+  document.getElementById('who-why').textContent = '';
+}
+function openWho(e) { e?.stopPropagation(); missionsOpen = true; renderWho(); whoEl.classList.remove('hidden'); }
+let whoAfter = null;
+function closeWho(e) {
+  e?.stopPropagation(); whoEl.classList.add('hidden'); renderWhoChip();
+  const next = whoAfter; whoAfter = null;
+  setTimeout(() => { missionsOpen = false; if (next && Players.current() && !e) next(); }, 60);
+}
+function pickFamily(id) {
+  Players.choose(CONFIG.characters[id].name, id);
+  if (characterId !== id) loadCharacter(id);
+  closeWho();
+}
+function pickGuest(name) { Players.choose(name, null); closeWho(); }
+whoEl.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const fam = e.target.closest('[data-family]'), g = e.target.closest('[data-guest]');
+  if (fam) pickFamily(fam.dataset.family);
+  else if (g) pickGuest(g.dataset.guest);
+});
+whoEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+document.getElementById('who-go').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const c = Players.guestName(document.getElementById('who-input').value);
+  if (!c.ok) { document.getElementById('who-why').textContent = c.why; return; }
+  pickGuest(c.name);
+});
+document.getElementById('who-input').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') document.getElementById('who-go').click(); });
+document.getElementById('who-close').addEventListener('click', closeWho);
+{ const b = document.getElementById('who-btn'); b.addEventListener('pointerdown', (e) => e.stopPropagation()); b.addEventListener('click', openWho); }
+renderWhoChip();
 
 // ---------------------------------------------------------------- outfits shop
 const outfitsEl = document.getElementById('outfits'), ofGrid = document.getElementById('of-grid');
@@ -1457,7 +1750,7 @@ function updateHouseRun(dt) {
     if (HR.t > 0.35) {
       runner.root.visible = true; contactShadow.visible = true;
       G.px = HR.exit.x; G.pz = HR.exit.z;
-      if (characterId !== 'Perro' && chaser.start(chaseClock, { door: { inside: HR.inside.clone(), exit: HR.exit.clone() }, side: HR.side })) HR.chased = true;
+      if (characterId !== 'Perro' && !race.on && chaser.start(chaseClock, { door: { inside: HR.inside.clone(), exit: HR.exit.clone() }, side: HR.side })) HR.chased = true;
       const lx = laneX(HR.lane);
       HR.phase = 'out'; HR.u = 0;
       HR.path = { x: [G.px, lx, lx], z: [G.pz, doorZ, doorZ - 9] };
@@ -1701,8 +1994,11 @@ function frame(timestamp) {
   else if (G.state === 'playing') { const steps=Math.max(1,Math.ceil(dt/(1/60))); for(let i=0;i<steps && G.state==='playing';i++)updatePlaying(dt/steps); }
   else if (G.state === 'crashed') {
     G.crashTimer -= dt;
-    if (G.crashTimer <= 0) gameOver();
+    // everyone's speed keeps the same clock in a timed race, even while you're down
+    if (race.on && race.mode === 'timed') G.speed = Math.min(CONFIG.maxSpeed, G.speed + CONFIG.acceleration * dt);
+    if (G.crashTimer <= 0) { if (race.on && race.mode === 'timed' && !race.ended) raceRespawn(); else gameOver(); }
   }
+  if (race.on) raceTick();
 
   for (const c of coins) if (c.idx >= 0) setCoinMatrix(c, t);
   if (coins.length) for (const k in coinBatches) if (coinBatches[k].count) coinBatches[k].instanceMatrix.needsUpdate = true;
@@ -1730,6 +2026,13 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   testSkateboard() { if (glb && !glb.board) glb.board = attachSkateboard(glb, glb.actions.run?.getClip()); return !!glb?.board; },
   set timeScale(v) { testTimeScale = v; },
   testStumble() { stumble(); },
+  testRaceSeed(seed) { raceSetup.seed = seed; },
+  get party() { return { code: party.code, uid: party.uid, state: party.meta?.state, raceNo: party.meta?.raceNo || 0, players: Object.keys(party.players).length }; },
+  get race() { return { ...race, d: Math.round(-G.pz - (G.startD || 0)), state: G.state }; },
+  testRaceSecs(n) { MODES.timed.secs = n; },
+  testStandings() { return standings(party.room, race.raceNo, race.mode); },
+  get course() { return courseLog.slice(); },
+  async testScoreCard(score = 2580, reached = 'Christmas') { const b = await scoreCard({ name: Players.current()?.name, score, runner: characterId, reached }); return b ? new Uint8Array(await b.arrayBuffer()) : null; },
   get bonusHouses() { return bonusHouses.info; },
   testOutfit(id) { setOutfit(id); return !!characterCache.get(characterId)?.outfit; },
   testPickup(lane, ahead) { pickups.spawn(laneX(lane), G.pz - ahead); },
@@ -1740,7 +2043,7 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   get model() { return {character: characterId, outfit: characterCache.get(characterId)?.outfit?.name ?? null, watch: !!glb?.watch, flutterVerts: glb?.flutter?.flutterVerts ?? 0, wind: glb?.windNow ?? 0, status: modelStatus, clip: glb?.current?.getClip().name, actions: Object.keys(glb?.actions || {}), scale: glb?.pivot.scale.y, time: glb?.current?.time}; },
   get season(){return {name:currentSeason,mix:seasonMix,holiday:holiday.f<0.5?holiday.cur:holiday.next,from:holiday.cur,next:holiday.next,blend:holiday.f,n:holiday.n}}, get performance(){return {ratio:renderRatio,frameMs:renderAvg,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,programs:renderer.info.programs?.length,freeCandy:COIN_CAP-coinSlots.candy.length,freeCanes:COIN_CAP-coinSlots.cane.length,coinsOut:Object.fromEntries(Object.entries(coinSlots).map(([k,v])=>[k,v.length])),pooled:[...pools.values()].reduce((a,l)=>a+l.length,0)}},
   testCandy(lane, dz) { for (let i = 0; i < 5; i++) addCoin(laneX(lane), 1.0, G.pz - dz - i * 2.2); return coins.length; },
-  testSpawn(type, lane, dz){ return spawnObstacle(type, lane, G.pz - dz).type; }, get testTime(){ return performance.now(); },
+  testSpawn(type, lane, dz){ const n = courseLog.length; const t = spawnObstacle(type, lane, G.pz - dz).type; courseLog.length = n; return t; }, get testTime(){ return performance.now(); },
   // Deterministic integration test hooks; no external service or network access.
   measureHeight(){ if(!glb) return null; const b=skinnedBounds(glb.model); return {height:b.max.y-b.min.y, bottom:b.min.y-G.py}; },
   set invincible(v) { testInvincible = !!v; },
