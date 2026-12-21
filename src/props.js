@@ -12,11 +12,13 @@ export class Geo {
   constructor() { this.parts = []; }
   add(geo, color, p = [0, 0, 0], s = [1, 1, 1], r = [0, 0, 0]) {
     const g = geo.index ? geo.toNonIndexed() : geo.clone();
-    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+    const keep = color == null && g.attributes.color; // null: keep the piece's own colours
+    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && !(keep && k === 'color')) g.deleteAttribute(k);
     g.clearGroups();
     if (!g.attributes.normal) g.computeVertexNormals();
     _m.compose(_p.fromArray(p), _q.setFromEuler(_e.set(r[0], r[1], r[2])), _s.fromArray(s));
     g.applyMatrix4(_m);
+    if (keep) { this.parts.push(g); return this; }
     _c.set(color);
     const n = g.attributes.position.count, col = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { col[i * 3] = _c.r; col[i * 3 + 1] = _c.g; col[i * 3 + 2] = _c.b; }

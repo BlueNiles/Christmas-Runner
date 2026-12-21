@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-import { houseDistance, HOLIDAY, edgeAt } from './holidays.js';
+import { houseDistance, HOLIDAY, edgeAt, HOLIDAYS } from './holidays.js';
+import { makeChloeGrave, flickerChloe } from './chloe.js';
 
 export const LANDMARK = {
   // The house stands at the end of every holiday (see holidays.js); sides alternate,
@@ -102,6 +103,16 @@ export class Landmark {
     walk.scale.set(Math.abs(porch.x - gEdge.x), 1, 1.4);
     walk.position.set((porch.x + gEdge.x) / 2, 0.033, porch.z - 1.2);
     this.root.add(drive, walk);
+    // Chloe's grave: in front of the last bush on the right of the yard (as seen from the
+    // street), at the house where the street has turned to Day of the Dead.
+    const CHLOE = { x: 0.9, z: 0.17 };           // model units
+    this.chloe = makeChloeGrave();
+    this.chloe.position.copy(toWorld(CHLOE.x, CHLOE.z)); this.chloe.position.y = 0;
+    this.chloe.rotation.y = pivot.rotation.y;     // its +z (foot of the grave) towards the street
+    this.root.add(this.chloe);
+    // where Perro sits: beside the grave on the porch side, looking at her stone
+    this.chloeSit = toWorld(CHLOE.x - 0.115, CHLOE.z - 0.02); this.chloeSit.y = 0;
+    this.chloeStone = toWorld(CHLOE.x, CHLOE.z - 0.1); this.chloeStone.y = 0;
     this.ready = true;
     this.place();
   }
@@ -133,6 +144,7 @@ export class Landmark {
     this.root.position.z = -this.slotDistance();
     this.root.rotation.y = this.side > 0 ? 0 : Math.PI; // turn round to stand on the left
     this.root.visible = this.ready && slotHasHouse(this.slot);
+    if (this.chloe) this.chloe.visible = this.hasChloe;
     this.root.updateMatrixWorld(true);
     this.closeDoor(true);
   }
@@ -154,6 +166,15 @@ export class Landmark {
   get doorOpen() { return this.door.angle > 1.0; }
 
   // Where a chasing character should appear: just outside the doorway, facing out.
+  // Chloe's grave is in the yard of the house that leads into Day of the Dead
+  get hasChloe() { return slotHasHouse(this.slot) && HOLIDAYS[(this.slot + 1) % HOLIDAYS.length].id === 'dead'; }
+  chloeSpots() {
+    if (!this.ready || !this.hasChloe) return null;
+    this.root.updateMatrixWorld(true);
+    return { sit: this.root.localToWorld(this.chloeSit.clone()), stone: this.root.localToWorld(this.chloeStone.clone()),
+      grave: this.chloe.getWorldPosition(new THREE.Vector3()) };
+  }
+
   doorExit() {
     if (!this.ready) return null;
     const S = LANDMARK.scale;
@@ -182,6 +203,7 @@ export class Landmark {
     const d = -playerZ, D = this.slotDistance();
     if (d > D + 40) { this.slot++; this.place(); return; }
     if (!slotHasHouse(this.slot)) return; // a tunnel here, no house
+    if (this.chloe?.visible) flickerChloe(this.chloe, performance.now() / 1000);
     if (!this.manual && d > D - LANDMARK.openAhead && this.door.target === 0 && d < D) this.openDoor();
     // springy swing: bursts open, small bounce, settles
     const k = this.door.target > 0 ? 70 : 30, c = this.door.target > 0 ? 9 : 11;

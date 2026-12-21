@@ -6,6 +6,7 @@ import { Tunnel } from './tunnel.js';
 import { addSpaceGear } from './spacegear.js';
 import { JetpackPickups, makeJetpack } from './jetpack.js';
 import { Music } from './music.js';
+import { makeSitClip } from './perrosit.js';
 import { TrainFleet } from './trains.js';
 import { attachSkateboard, addCapBrim, makeRideBoard } from './skateboard.js';
 import { BoardPickups } from './powerup.js';
@@ -503,6 +504,10 @@ function loadCharacter(id) {
       const clips = gltf.animations || [];
       const find = (...names) => clips.find((cl) => names.some((n) => cl.name.toLowerCase().includes(n)));
       const actions = {};
+      if (id === 'Perro') { // a sitting pose, built from his bones while he's still in his resting pose
+        const sit = makeSitClip(model);
+        if (sit) { actions.sit = mixer.clipAction(sit); actions.sit.setLoop(THREE.LoopOnce, 1); actions.sit.clampWhenFinished = true; }
+      }
       const runClip = find('run', 'sprint', 'jog', 'walk') || clips[0];
       const jumpClip = find('jump');
       const idleClip = find('idle');
@@ -659,7 +664,7 @@ if (CONFIG.playerModel) loadCharacter(characterId);
 
 
 // Cross-fade times (seconds) tuned per transition so every change reads as one motion.
-const FADES = { roll: 0.09, jump: 0.08, land: 0.06, run: 0.14, idle: 0.3 };
+const FADES = { roll: 0.09, jump: 0.08, land: 0.06, run: 0.14, idle: 0.3, sit: 0.55 };
 let glbWant = '';
 function playGlbAction(name) {
   if (!glb) return;
@@ -770,6 +775,7 @@ const G = {
 };
 let testInvincible = false; // automated tests only
 let testCamera = null;
+let testSit = false; // test hook: hold Perro's sitting pose
 const obstacles = [];
 const coins = [];
 ui.best.textContent = `BEST ${G.best}`;
@@ -1861,6 +1867,9 @@ function maybeStartHouseRun() {
   HR.nextName = holidayAt(D + 30).name;
   HR.nextColor = holidayAt(D + 30).color;
   HR.phase = 'approach'; HR.t = 0;
+  // playing as Perro: at the house in the Day of the Dead yard he first goes and sits by Chloe
+  HR.chloe = characterId === 'Perro' && !race.on ? landmark.chloeSpots() : null;
+  HR.visited = false; HR.cz = null; HR.fz = null;
   G.state = 'house';
   if (G.ride > 0) endRide();
   G.yaw = 0;
@@ -1888,13 +1897,38 @@ function updateHouseRun(dt) {
     G.pz -= G.speed * dt;
     G.px += (laneX(HR.lane) - G.px) * damp(5, dt);
     G.yaw = 0;
-    if (G.pz <= doorZ + 7) {
+    if (HR.chloe && !HR.visited && G.pz <= HR.chloe.sit.z + 8) {
+      const S = HR.chloe.sit;
+      HR.phase = 'toGrave'; HR.u = 0;
+      HR.path = { x: [G.px, G.px + (S.x - G.px) * 0.35, S.x], z: [G.pz, S.z + 2.5, S.z] };
+      HR.len = Math.abs(G.pz - S.z) + Math.abs(S.x - G.px);
+    } else if (G.pz <= doorZ + 7) {
+      HR.phase = 'toDoor'; HR.u = 0;
+      HR.path = { x: [G.px, G.px, HR.exit.x], z: [G.pz, doorZ, doorZ] };
+      HR.len = Math.abs(G.pz - doorZ) + Math.abs(HR.exit.x - G.px);
+    }
+  } else if (HR.phase === 'toGrave') {
+    // trot over to her grave
+    G.speed += (4.2 - G.speed) * damp(3, dt);
+    HR.u = Math.min(1, HR.u + (G.speed * dt) / HR.len);
+    const P = HR.path, x = bez(P.x[0], P.x[1], P.x[2], HR.u), z = bez(P.z[0], P.z[1], P.z[2], HR.u);
+    const dx = x - G.px, dz = z - G.pz;
+    if (dx * dx + dz * dz > 1e-6) G.yaw = Math.atan2(-dx, -dz);
+    G.px = x; G.pz = z;
+    if (HR.u >= 1) { HR.phase = 'sit'; HR.t = 0; G.speed = 0; }
+  } else if (HR.phase === 'sit') {
+    // sit down beside Chloe, facing her stone, for a little while
+    const st = HR.chloe.stone, want = Math.atan2(-(st.x - G.px), -(st.z - G.pz));
+    let dy = want - G.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    G.yaw += dy * damp(4, dt);
+    if (HR.t > 4.5) {
+      HR.visited = true;
       HR.phase = 'toDoor'; HR.u = 0;
       HR.path = { x: [G.px, G.px, HR.exit.x], z: [G.pz, doorZ, doorZ] };
       HR.len = Math.abs(G.pz - doorZ) + Math.abs(HR.exit.x - G.px);
     }
   } else if (HR.phase === 'toDoor' || HR.phase === 'out') {
-    G.speed = 8.5;
+    G.speed = HR.visited && HR.phase === 'toDoor' ? 5 : 8.5;
     HR.u = Math.min(1, HR.u + (G.speed * dt) / HR.len);
     const P = HR.path, x = bez(P.x[0], P.x[1], P.x[2], HR.u), z = bez(P.z[0], P.z[1], P.z[2], HR.u);
     const dx = x - G.px, dz = z - G.pz;
@@ -2052,7 +2086,7 @@ function animateRunner(dt, t) {
 
   // GLB character
   if (glb) {
-    const want = G.state === 'menu' ? 'idle' : !G.grounded ? 'jump' : rolling ? 'roll' : G.ride > 0 ? 'idle' : G.landTimer > 0 ? 'land' : 'run';
+    const want = HR.phase === 'sit' && glb.actions.sit ? 'sit' : testSit && glb.actions.sit ? 'sit' : G.state === 'menu' ? 'idle' : !G.grounded ? 'jump' : rolling ? 'roll' : G.ride > 0 ? 'idle' : G.landTimer > 0 ? 'land' : 'run';
     playGlbAction(want);
     if (glb.actions.run) glb.actions.run.timeScale = G.state === 'menu' ? 0.4 : Math.min(2, G.speed / CONFIG.startSpeed);
     glb.pivot.scale.set(1,1,1);
@@ -2100,14 +2134,19 @@ function updateCamera(dt, t) {
   }
   if (G.state === 'house' && HR.exit) {
     // swing round to watch the runner go up the walk and through the door
-    const near = HR.phase === 'approach' ? clamp((G.pz - (HR.exit.z + 7)) / 25, 0, 1) : 0;
+    const near = HR.phase === 'approach' || HR.phase === 'toGrave' ? clamp((G.pz - (HR.exit.z + 7)) / 25, 0, 1) : 0;
     const w = 1 - near;
-    const cx = HR.exit.x * 0.35, cz = HR.exit.z + 9.5;
-    camera.position.x += (cx - camera.position.x) * damp(2.2 * w + 0.01, dt);
-    camera.position.y += (3.4 - camera.position.y) * damp(2 * w + 0.01, dt);
+    // at Chloe's grave the camera settles on her and Perro, then follows him to the door
+    const atGrave = HR.chloe && !HR.visited && (HR.phase === 'toGrave' || HR.phase === 'sit');
+    const focusZ = atGrave ? HR.chloe.grave.z : HR.exit.z;
+    HR.fz = HR.fz == null ? focusZ : HR.fz + (focusZ - HR.fz) * damp(1.6, dt);
+    // (kept clear of the neighbour's house: no nearer the street end than the usual spot)
+    const cx = (atGrave ? HR.chloe.grave.x * 0.32 : HR.exit.x * 0.35), cz = Math.min(HR.fz + (atGrave ? 6.5 : 9.5), HR.exit.z + 9.8);
+    camera.position.x += (cx - camera.position.x) * damp(atGrave ? 6 : 2.2 * w + 0.01, dt);
+    camera.position.y += ((atGrave ? 2.6 : 3.4) - camera.position.y) * damp(2 * w + 0.01, dt);
     camera.position.z = G.pz + 7.8 + (cz - (G.pz + 7.8)) * w;
-    const fx = HR.phase === 'approach' ? HR.exit.x * 0.55 : (G.px + HR.exit.x) / 2;
-    tmpLook.lerp(new THREE.Vector3(fx, 1.4, HR.exit.z - 0.5), w);
+    const fx = atGrave ? (G.px + HR.chloe.grave.x) / 2 : HR.phase === 'approach' ? HR.exit.x * 0.55 : (G.px + HR.exit.x) / 2;
+    tmpLook.lerp(new THREE.Vector3(fx, atGrave ? 0.7 : 1.4, HR.fz - (atGrave ? 0.6 : 0.5)), w);
     HR.look.copy(tmpLook);
     HR.camOff.set(camera.position.x - G.px * 0.8, 0, camera.position.z - (G.pz + 7.8));
   }
@@ -2224,6 +2263,12 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   testStumble() { stumble(); },
   testJetpack(lane = 1, dz = 10) { jetpacks.spawn(laneX(lane), G.pz - dz); }, get fly() { return { fly: G.fly || 0, py: G.py, backpack: backpack.visible }; },
   get music() { return music.state; },
+  set testSit(v) { testSit = !!v; },
+  get cam() { return camera.position.toArray().map((v) => +v.toFixed(2)); },
+  get perroVisit() { return { phase: HR.phase, visited: HR.visited, chloe: !!HR.chloe, px: G.px, pz: G.pz, clip: glb?.current?.getClip().name }; },
+  get chloe() { const c = landmark.chloeSpots(); return c && { sit: c.sit.toArray(), stone: c.stone.toArray(), grave: c.grave.toArray(), visible: landmark.chloe.visible }; },
+  // test hook: what's under a point on the screen (nx, ny in -1..1), in the family house's own frame
+  pickHouse(nx, ny) { camera.updateMatrixWorld(); const rc = new THREE.Raycaster(); rc.setFromCamera(new THREE.Vector2(nx, ny), camera); const h = rc.intersectObject(landmark.root, true)[0]; if (!h) return null; const loc = landmark.pivot.worldToLocal(h.point.clone()); return { world: h.point.toArray(), model: loc.toArray(), obj: h.object.name }; },
   get perroGear() { return { chaser: chaser.gear?.visible ?? null, runner: glb?.gear?.visible ?? null, chasing: chaser.active }; },
   get tunnel() { return { visible: tunnel.root.visible, cur: tunnel.current, dim: world._dim }; },
   testRaceSeed(seed) { raceSetup.seed = seed; },
