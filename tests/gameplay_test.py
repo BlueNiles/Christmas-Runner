@@ -155,9 +155,13 @@ with sync_playwright() as p:
 
     # 7e0. Perro: a stumble brings him running, a second one and he catches you
     if CHAR != 'Perro':
-        pg.evaluate("__game.invincible = false; __game.start()"); time.sleep(0.3)
-        pg.evaluate("__game.teleport(60, true)"); time.sleep(0.3)
-        pg.evaluate("__game.testStumble()"); time.sleep(1.2)
+        # wait until the run has really started and the runner is on the ground (slow
+        # machines take longer, and the course can put the runner on a train roof)
+        pg.evaluate("__game.invincible = false; __game.start()"); pg.wait_for_function("__game.G.state === 'playing'", timeout=20000)
+        pg.evaluate("__game.teleport(60, true)"); pg.wait_for_function("__game.G.state === 'playing' && __game.G.grounded && __game.G.py < 0.05", timeout=20000)
+        pg.evaluate("__game.testStumble()")
+        try: pg.wait_for_function("__game.chaser.phase === 'chase' && __game.chaser.visible && (__game.chaser.pos[2] - __game.G.pz) < 4", timeout=6000)
+        except Exception: pass
         c1 = pg.evaluate("[__game.chaser.phase, __game.chaser.visible, __game.chaser.pos[2] - __game.G.pz]")
         check('a stumble brings Perro running up behind you', c1[0] == 'chase' and c1[1] and 0 < c1[2] < 4, c1)
         pg.evaluate("__game.testStumble()")
@@ -166,14 +170,21 @@ with sync_playwright() as p:
         pg.evaluate("__game.quitToMenu()"); time.sleep(0.3)
 
     # 7e1. skateboard power-up: grab it, ride, and the board takes one crash
-    pg.evaluate("__game.invincible = false; __game.start()"); time.sleep(0.3)
-    pg.evaluate("__game.teleport(60, true)"); time.sleep(0.2)
-    pg.evaluate("__game.testPickup(__game.G.lane, 12)"); time.sleep(1.2)
+    pg.evaluate("__game.invincible = false; __game.start()"); pg.wait_for_function("__game.G.state === 'playing'", timeout=20000)
+    pg.evaluate("__game.teleport(60, true)"); pg.wait_for_function("__game.G.state === 'playing' && __game.G.grounded && __game.G.py < 0.05", timeout=20000)
+    pg.evaluate("__game.testPickup(__game.G.lane, 12)")
+    try: pg.wait_for_function("__game.ride.time > 5", timeout=6000)
+    except Exception: pass
     r1 = pg.evaluate("__game.ride")
     check('grabbing the skateboard starts a ride', r1['time'] > 5, r1)
-    pg.evaluate("__game.testSpawn('low', __game.G.lane, 8)"); time.sleep(1.0)
+    pg.wait_for_function("__game.G.state === 'playing' && __game.G.grounded && __game.G.py < 0.05", timeout=20000)
+    pg.evaluate("__game.testSpawn('low', __game.G.lane, 8)")
+    try: pg.wait_for_function("__game.ride.time <= 0", timeout=6000)
+    except Exception: pass
+    time.sleep(0.2)
     r2 = pg.evaluate("[__game.G.state, __game.ride]")
     check('the board breaks instead of you on a crash', r2[0] == 'playing' and r2[1]['time'] <= 0, r2)
+    pg.wait_for_function("__game.G.safe <= 0", timeout=10000); pg.wait_for_function("__game.G.state === 'playing' && __game.G.grounded && __game.G.py < 0.05", timeout=20000)
     pg.evaluate("__game.testSpawn('low', __game.G.lane, 10)")
     pg.wait_for_function("__game.G.state === 'over'", timeout=30000)
     check('without the board the next crash ends the run', True)
