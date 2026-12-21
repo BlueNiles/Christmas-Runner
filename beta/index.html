@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <base href="../" />
+  <meta name="robots" content="noindex" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#9fd8ff" />
+  <title>Holiday Rush (test copy)</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Holiday Rush" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='44' fill='%23ffc61a' stroke='%23d18a00' stroke-width='8'/%3E%3C/svg%3E" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #9fd8ff; }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      color: #fff; user-select: none; -webkit-user-select: none;
+      touch-action: none; -webkit-touch-callout: none;
+    }
+    #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+    .hud {
+      position: fixed; top: max(12px, env(safe-area-inset-top)); left: 12px; right: 12px;
+      display: flex; justify-content: space-between; align-items: flex-start;
+      pointer-events: none; z-index: 2;
+    }
+    .pill {
+      background: rgba(10, 20, 40, .55); 
+      border-radius: 999px; padding: 8px 16px; font-weight: 800; font-size: 20px;
+      letter-spacing: .5px; text-shadow: 0 2px 0 rgba(0,0,0,.35);
+      display: flex; align-items: center; gap: 8px;
+    }
+    .coin-dot {
+      width: 18px; height: 18px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #fff6b0, #ffc21a 55%, #d18a00);
+      box-shadow: 0 0 0 2px rgba(0,0,0,.15);
+    }
+    .right { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+    #season-hud { font-size: 15px; color: #ffcf70; }
+    #season-hud[data-season="Christmas"] { color: #d1f6ff; }
+    .season-track { height: 4px; border-radius: 9px; background: #ffffff35; overflow: hidden; width: 118px; }
+    #holiday-card { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; pointer-events:none; opacity:0; z-index:6; --hc:#ffcf70; }
+    #holiday-card .hc-sub { font: 800 16px/1 system-ui, sans-serif; letter-spacing:.3em; color:#fff; text-shadow:0 2px 10px #0008; }
+    #holiday-card .hc-name { margin-top:10px; font: 900 clamp(34px, 9vw, 64px)/1.05 system-ui, sans-serif; color:var(--hc); text-align:center; padding:0 16px;
+      text-shadow: 0 4px 0 #0005, 0 0 30px color-mix(in srgb, var(--hc) 60%, transparent); }
+    #holiday-card.show { animation: hc 2.3s ease forwards; }
+    @keyframes hc { 0% { opacity:0; transform:scale(.7) } 14% { opacity:1; transform:scale(1.06) } 22% { transform:scale(1) } 80% { opacity:1 } 100% { opacity:0; transform:scale(1.04) } }
+    #season-progress { height:100%; width:0; background:#b9f3d7; }
+    #best-hud { font-size: 13px; padding: 5px 12px; opacity: .85; }
+    .top-row { display: flex; gap: 8px; align-items: center; }
+    .pause-btn { pointer-events: auto; border: none; color: #fff; cursor: pointer; font: 900 16px system-ui, sans-serif;
+      width: 44px; height: 40px; padding: 0; justify-content: center; letter-spacing: 1px; touch-action: manipulation; }
+    .btn.secondary { background: #ffffff22; box-shadow: 0 6px 0 #00000040; animation: none; font-size: 16px; padding: 10px 28px; }
+
+    .overlay {
+      position: fixed; inset: 0; z-index: 3; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; text-align: center; gap: 14px; padding: 24px;
+      background: linear-gradient(180deg, rgba(20,30,70,.35), rgba(10,15,40,.75));
+    }
+    .hidden { display: none !important; }
+    .title {
+      font-size: clamp(40px, 9vw, 84px); font-weight: 900; line-height: .95; font-style: italic;
+      color: #ffd23f; text-shadow: 0 5px 0 #e2541b, 0 10px 20px rgba(0,0,0,.4);
+      transform: rotate(-4deg);
+    }
+    .subtitle { font-size: 15px; opacity: .9; max-width: 420px; line-height: 1.5; }
+    .keys { display: grid; grid-template-columns: auto auto; gap: 6px 16px; font-size: 14px; text-align: left; opacity: .95; }
+    .keys b { color: #ffd23f; }
+    @media (pointer: coarse) { .keys { grid-template-columns: auto; text-align: center; } .keys .kb { display: none; } }
+    .btn {
+      margin-top: 8px; background: #36d26b; color: #fff; border: none; border-radius: 16px;
+      font-size: 22px; font-weight: 900; padding: 14px 40px; cursor: pointer;
+      box-shadow: 0 6px 0 #1f8f44; text-transform: uppercase; letter-spacing: 1px;
+      animation: pulse 1.4s ease-in-out infinite;
+    }
+    .btn:disabled { opacity: .55; animation: none; cursor: wait; }
+    @keyframes pulse { 50% { transform: scale(1.06); } }
+    /* character select */
+    .choose { font-size: 13px; font-weight: 900; letter-spacing: 3px; text-transform: uppercase; color: #ffcf70;
+      text-shadow: 0 2px 0 rgba(0,0,0,.35); margin-top: 4px; }
+    #start-wrap { display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: auto; }
+    #start-wrap.hidden { display: none; }
+    #start-holiday { display: flex; gap: 5px; justify-content: center; }
+    .sh { display: flex; flex-direction: column; align-items: center; gap: 2px; width: clamp(60px, 17.5vw, 84px); padding: 5px 2px; border-radius: 12px;
+      border: 2px solid #ffffff22; background: #00000040; color: #fff; font: 800 11px system-ui, sans-serif; cursor: pointer; }
+    .sh.on { border-color: #ffd23f; background: #ffd23f30; }
+    .sh:disabled { opacity: .45; cursor: default; }
+    .sh-i { font-size: 22px; line-height: 1.1; }
+    .sh-n { font-size: 10px; line-height: 1.1; text-align: center; min-height: 2.2em; display: flex; align-items: center; }
+    .picker-wrap { --cw: clamp(84px, 23vw, 136px); --gap: clamp(8px, 2.4vw, 14px); display: flex; align-items: center; gap: 4px; pointer-events: auto; }
+    .picker { display: flex; gap: var(--gap); width: calc(var(--cw) * 3 + var(--gap) * 2 + 8px); padding: 12px 4px 8px; scroll-padding-inline: 4px; box-sizing: border-box; overflow-x: auto; overflow-y: visible;
+      scroll-snap-type: x mandatory; scroll-behavior: smooth; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+    .picker::-webkit-scrollbar { display: none; }
+    .picker .pick { flex: 0 0 var(--cw); scroll-snap-align: start; }
+    .pick-arrow { flex: none; width: 34px; height: 54px; border-radius: 14px; border: 2px solid #ffffff30; background: #1b1640cc; color: #ffd23f;
+      font: 900 30px/1 system-ui, sans-serif; cursor: pointer; display: grid; place-items: center; padding: 0 0 4px; touch-action: manipulation; transition: opacity .2s; }
+    .pick-arrow:disabled { opacity: .25; cursor: default; }
+    .pick { position: relative; width: var(--cw); padding: 0 0 10px; border-radius: 20px; cursor: pointer;
+      border: 2px solid #ffffff30; color: #fff; font: 900 17px system-ui, sans-serif; letter-spacing: .5px;
+      background: radial-gradient(120% 70% at 50% 100%, #ff9a3c55 0%, transparent 60%),
+                  linear-gradient(180deg, #3a2a63 0%, #1b1640 100%);
+      box-shadow: 0 6px 0 #0b0a1f, 0 10px 24px rgba(0,0,0,.35);
+      transition: transform .18s ease, border-color .18s, box-shadow .18s; overflow: hidden;
+      -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+    .pick::before { /* snowy sparkle band along the top */
+      content: ''; position: absolute; inset: 0 0 auto 0; height: 34%;
+      background: radial-gradient(2px 2px at 20% 30%, #fff9 50%, transparent 51%), radial-gradient(1.5px 1.5px at 70% 18%, #fff8 50%, transparent 51%),
+                  radial-gradient(2px 2px at 85% 55%, #fff6 50%, transparent 51%), radial-gradient(1.5px 1.5px at 40% 65%, #fff7 50%, transparent 51%);
+      pointer-events: none; }
+    .pick img { display: block; width: 100%; aspect-ratio: 3 / 4; box-sizing: border-box; padding: 10px 6px 0; object-fit: contain; object-position: 50% 100%;
+      filter: drop-shadow(0 6px 6px rgba(0,0,0,.45)); transition: transform .25s ease; pointer-events: none; }
+    .pick .pick-name { display: inline-block; margin-top: 6px; padding: 4px 14px; border-radius: 999px; background: #ffffff1c; }
+    .pick:hover { transform: translateY(-3px); }
+    .pick.selected { border-color: #ffd23f; transform: translateY(-6px) scale(1.04);
+      box-shadow: 0 6px 0 #b4561a, 0 0 0 4px #ffd23f40, 0 14px 30px rgba(255,170,60,.35); }
+    .pick.selected img { transform: scale(1.03); transform-origin: 50% 100%; }
+    .pick.selected .pick-name { background: #ffd23f; color: #3b2400; }
+    .pick.selected::after { content: '\2713'; position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; border-radius: 50%;
+      background: #ffd23f; color: #3b2400; font: 900 14px/24px system-ui, sans-serif; box-shadow: 0 2px 0 #b4561a; }
+    .pick.loading img { opacity: .45; }
+    .pick.loading::after { content: ''; border: 3px solid #3b2400; border-top-color: transparent; width: 14px; height: 14px; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .hint { font-size: 13px; opacity: .8; }
+    @media (max-height: 700px) { .title { font-size: clamp(34px, 7vw, 60px); } .subtitle.intro { display: none; } .picker-wrap { --cw: clamp(80px, 22vw, 112px); } }
+    .stat { font-size: 22px; font-weight: 800; }
+    .stat span { color: #ffd23f; }
+    .new-best { color: #ffd23f; font-weight: 900; font-size: 18px; animation: pulse 1s infinite; }
+
+    /* missions */
+    .missions-btn { pointer-events:auto; border:2px solid #ffd23f80; background:#1b1640cc; color:#fff; border-radius:999px; padding:8px 18px;
+      font:900 15px system-ui, sans-serif; letter-spacing:.5px; cursor:pointer; box-shadow:0 4px 0 #0b0a1f; touch-action:manipulation; }
+    .missions-btn b { color:#ffd23f; }
+    #missions { justify-content:flex-start; overflow-y:auto; padding-top:max(24px, env(safe-area-inset-top)); z-index:4;
+      background: radial-gradient(120% 60% at 50% 0%, #4a2a7a 0%, transparent 60%), linear-gradient(180deg, #1d1446, #0b0a1f); }
+    .m-head { display:flex; align-items:center; gap:12px; }
+    .m-head h2 { font:900 italic 34px/1 system-ui, sans-serif; color:#ffd23f; text-shadow:0 4px 0 #e2541b; }
+    .m-starpill { background:#1b1640cc; border-radius:999px; padding:6px 14px; font:900 18px system-ui, sans-serif; }
+    .m-starpill b { color:#ffd23f; }
+    .m-section { font:900 12px system-ui, sans-serif; letter-spacing:3px; color:#ffcf70; text-transform:uppercase; margin-top:6px; }
+    .m-list { width:min(460px, 100%); display:flex; flex-direction:column; gap:8px; }
+    .mission { display:grid; grid-template-columns:1fr auto; grid-template-rows:auto auto; gap:6px 10px; align-items:center; text-align:left;
+      background:linear-gradient(180deg, #3a2a63, #1b1640); border:2px solid #ffffff22; border-radius:14px; padding:10px 14px; }
+    .mission .m-text { font:800 15px/1.25 system-ui, sans-serif; }
+    .mission .m-count { grid-row:1 / span 2; grid-column:2; font:900 14px system-ui, sans-serif; color:#ffd23f; min-width:44px; text-align:right; }
+    .mission .m-bar { height:6px; border-radius:9px; background:#ffffff25; overflow:hidden; }
+    .mission .m-bar div { height:100%; background:linear-gradient(90deg, #ffd23f, #36d26b); border-radius:9px; }
+    .mission.done { border-color:#36d26b; background:linear-gradient(180deg, #1f5a3a, #143a28); }
+    .mission.done .m-count { color:#7dffa8; font-size:20px; }
+    .m-holidays { width:min(460px, 100%); display:flex; flex-direction:column; gap:12px; }
+    .m-holiday { border-radius:16px; padding:10px; background:#00000030; border:2px solid color-mix(in srgb, var(--hc) 45%, transparent); display:flex; flex-direction:column; gap:6px; }
+    .m-holiday.now { box-shadow:0 0 0 3px color-mix(in srgb, var(--hc) 35%, transparent); }
+    .m-hname { font:900 17px system-ui, sans-serif; color:var(--hc); text-align:left; display:flex; justify-content:space-between; }
+    .m-hname span { font-size:13px; color:#fff; opacity:.85; }
+    .m-holiday .mission { padding:7px 12px; }
+    .m-holiday .mission:not(.current):not(.done) { opacity:.55; }
+    #over-missions { margin-top:2px; }
+    #over-missions .mission { padding:7px 12px; }
+    #toast { position:fixed; top:calc(max(12px, env(safe-area-inset-top)) + 58px); left:0; right:0; margin:0 auto; width:max-content; z-index:5; display:flex; gap:10px; align-items:center;
+      transform:translateY(-20px); opacity:0; pointer-events:none; background:linear-gradient(180deg, #1f7a4d, #145a38); border:2px solid #7dffa8;
+      border-radius:999px; padding:8px 16px; font:800 14px system-ui, sans-serif; box-shadow:0 6px 18px #0006; max-width:92vw; transition:transform .25s, opacity .25s; }
+    #toast.show { transform:translateY(0); opacity:1; }
+    #toast .t-check { background:#7dffa8; color:#0c3a22; border-radius:50%; width:22px; height:22px; display:grid; place-items:center; font-weight:900; flex:none; }
+    #toast .t-stars { color:#ffd23f; font-weight:900; white-space:nowrap; }
+    .ride-hud { display: flex; align-items: center; gap: 8px; padding: 6px 12px; }
+    .ride-icon { font-size: 18px; line-height: 1; }
+    .ride-track { width: 70px; height: 8px; border-radius: 9px; background: #ffffff30; overflow: hidden; }
+    #ride-bar { height: 100%; width: 100%; background: linear-gradient(90deg, #1fd1ff, #ffd23f); border-radius: 9px; }
+    .menu-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; pointer-events: auto; }
+    #scores, #name-dialog { justify-content: flex-start; overflow-y: auto; padding-top: max(24px, env(safe-area-inset-top)); z-index: 4;
+      background: radial-gradient(120% 60% at 50% 0%, #4a2a7a 0%, transparent 60%), linear-gradient(180deg, #1d1446, #0b0a1f); }
+    .tabs { display: flex; gap: 6px; background: #ffffff14; border-radius: 999px; padding: 4px; }
+    .tab { border: 0; border-radius: 999px; padding: 8px 18px; background: transparent; color: #fff; font: 800 14px system-ui, sans-serif; cursor: pointer; }
+    .tab.on { background: #ffd23f; color: #3b2400; }
+    .sc-list { width: min(460px, 100%); display: flex; flex-direction: column; gap: 6px; }
+    .sc-row { display: grid; grid-template-columns: 34px 34px 1fr auto; align-items: center; gap: 10px; text-align: left; padding: 8px 12px; border-radius: 14px;
+      background: linear-gradient(180deg, #3a2a63, #1b1640); border: 2px solid #ffffff1c; }
+    .sc-row.me { border-color: #36d26b; }
+    .sc-row.first { border-color: #ffd23f; background: linear-gradient(180deg, #6a4a10, #3b2400); }
+    .sc-rank { font: 900 18px system-ui, sans-serif; color: #ffd23f; text-align: center; }
+    .sc-row img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; object-position: 50% 15%; background: #ffffff1c; }
+    .sc-name { font: 800 15px/1.2 system-ui, sans-serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sc-name small { display: block; font-weight: 600; font-size: 12px; opacity: .75; }
+    .sc-score { font: 900 18px system-ui, sans-serif; }
+    .sc-status { min-height: 20px; font: 700 14px system-ui, sans-serif; opacity: .85; }
+    .over-board { width: min(460px, 100%); font: 800 15px system-ui, sans-serif; }
+    .over-board .sc-row { padding: 5px 10px; }
+    .name-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+    .name-chips button { border: 2px solid #ffd23f80; background: #1b1640; color: #fff; border-radius: 999px; padding: 8px 14px; font: 800 15px system-ui, sans-serif; cursor: pointer; }
+    .name-chips button.on { background: #ffd23f; color: #3b2400; }
+    #name-input { width: min(300px, 80vw); padding: 12px 16px; border-radius: 14px; border: 2px solid #ffffff40; background: #0b0a1f; color: #fff; font: 800 18px system-ui, sans-serif; text-align: center; }
+    .name-why { min-height: 18px; color: #ff9a9a; font: 700 14px system-ui, sans-serif; }
+    #outfits { justify-content: flex-start; overflow-y: auto; padding-top: max(24px, env(safe-area-inset-top)); z-index: 4;
+      background: radial-gradient(120% 60% at 50% 0%, #4a2a7a 0%, transparent 60%), linear-gradient(180deg, #1d1446, #0b0a1f); }
+    .of-grid { width: min(460px, 100%); display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .of-card { border-radius: 16px; padding: 10px 6px; background: linear-gradient(180deg, #3a2a63, #1b1640); border: 2px solid #ffffff1c; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .of-card.on { border-color: #ffd23f; box-shadow: 0 0 0 3px #ffd23f40; }
+    .of-icon { font-size: 36px; line-height: 1; }
+    .of-name { font: 800 13px system-ui, sans-serif; text-align: center; }
+    .of-card button { border: 0; border-radius: 999px; padding: 6px 12px; font: 900 13px system-ui, sans-serif; cursor: pointer; background: #36d26b; color: #0c3a22; }
+    .of-card button.buy { background: #ffd23f; color: #3b2400; }
+    .of-card button.off { background: #ffffff30; color: #fff; }
+    .of-card button:disabled { opacity: .45; cursor: default; }
+    .who-chip { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 6px 14px 6px 6px; border-radius: 999px;
+      border: 2px solid #ffffff30; background: #00000055; color: #fff; font: 700 14px system-ui, sans-serif; cursor: pointer; text-align: left; }
+    .who-chip small { display: block; font-size: 10px; opacity: .7; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+    .who-chip b { font-size: 16px; }
+    .who-face { width: 38px; height: 38px; border-radius: 50%; background: #ffffff22 center/cover no-repeat; display: grid; place-items: center; font-size: 20px; }
+    .who-edit { margin-left: 4px; font-size: 12px; color: #ffd23f; }
+    #who { justify-content: flex-start; overflow-y: auto; padding-top: max(24px, env(safe-area-inset-top)); z-index: 4;
+      background: radial-gradient(120% 60% at 50% 0%, #2a5a7a 0%, transparent 60%), linear-gradient(180deg, #14244a, #0a0f22); }
+    .who-grid { width: min(460px, 100%); display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .who-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 4px; border-radius: 16px; cursor: pointer;
+      background: linear-gradient(180deg, #2d3f73, #18224a); border: 2px solid #ffffff1c; color: #fff; font: 800 14px system-ui, sans-serif; }
+    .who-card.on { border-color: #ffd23f; box-shadow: 0 0 0 3px #ffd23f40; }
+    .who-card img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; background: #ffffff18; }
+    .who-chips { width: min(460px, 100%); display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+    .who-chips button { border: 2px solid #ffffff30; background: #ffffff14; color: #fff; border-radius: 999px; padding: 8px 14px; font: 800 14px system-ui, sans-serif; cursor: pointer; }
+    .who-chips button.on { border-color: #ffd23f; background: #ffd23f30; }
+    .who-guest { display: flex; gap: 8px; width: min(460px, 100%); }
+    .who-guest input { flex: 1; min-width: 0; border-radius: 14px; border: 2px solid #ffffff40; background: #00000055; color: #fff; padding: 12px 14px; font: 700 17px system-ui, sans-serif; }
+    .btn.small { padding: 10px 16px; font-size: 16px; animation: none; }
+    .who-why { color: #ffb4a8; font: 700 14px system-ui, sans-serif; min-height: 1em; margin: 0; text-align: center; }
+    .party-btn { background: linear-gradient(180deg, #ff5fa2, #d43a7f) !important; color: #fff !important; }
+    #party { justify-content: flex-start; overflow-y: auto; padding-top: max(24px, env(safe-area-inset-top)); z-index: 4;
+      background: radial-gradient(120% 60% at 50% 0%, #7a2a5a 0%, transparent 60%), linear-gradient(180deg, #2a1240, #0d0a1f); }
+    .pt-view { display: flex; flex-direction: column; align-items: center; gap: 12px; width: min(460px, 100%); }
+    .pt-view.hidden { display: none; }
+    #pt-code { text-transform: uppercase; letter-spacing: .3em; text-align: center; font-size: 24px; }
+    .pt-small { font-size: 13px; opacity: .85; margin: 0; }
+    .linkish { background: none; border: 0; color: #ffd23f; font: inherit; font-weight: 800; text-decoration: underline; cursor: pointer; padding: 0; }
+    .pt-code { font: 800 18px system-ui, sans-serif; } .pt-code b { font-size: 40px; letter-spacing: .15em; color: #ffd23f; margin-left: 8px; }
+    .pt-players { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+    .pt-player { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 74px; font: 800 13px system-ui, sans-serif; text-align: center; }
+    .pt-player img { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; background: #ffffff18; border: 3px solid #ffffff30; }
+    .pt-player.me img { border-color: #ffd23f; }
+    .pt-start { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+    .race-hud { margin-top: 6px; display: flex; gap: 8px; align-items: center; font: 900 18px system-ui, sans-serif; }
+    .race-hud #race-pos { font-size: 14px; opacity: .9; }
+    .race-count { position: fixed; inset: 0; z-index: 6; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none;
+      background: radial-gradient(circle, #0008, transparent 70%); color: #ffd23f; }
+    .race-count.hidden { display: none; }
+    #race-count-n { font: italic 900 clamp(120px, 40vw, 260px)/1 system-ui, sans-serif; text-shadow: 0 10px 0 #e2541b, 0 20px 40px #000a; }
+    #race-count small { font: 800 20px system-ui, sans-serif; color: #fff; margin-top: 16px; }
+    #race-res { z-index: 5; justify-content: flex-start; overflow-y: auto; padding-top: max(40px, env(safe-area-inset-top)); }
+    .sc-row .sc-out { opacity: .5; }
+    #woof { position: fixed; z-index: 4; pointer-events: none; transform: translate(-50%, -100%); opacity: 0;
+      font: 900 italic 18px system-ui, sans-serif; color: #3b2400; background: #fff6dc; border: 2px solid #3b2400; border-radius: 14px; padding: 3px 10px; }
+    #woof::after { content: ''; position: absolute; left: 50%; bottom: -8px; border: 6px solid transparent; border-top-color: #3b2400; transform: translateX(-50%); }
+    #woof.show { animation: woof .7s ease-out forwards; }
+    @keyframes woof { 0% { opacity: 0; transform: translate(-50%, -80%) scale(.6) } 15% { opacity: 1; transform: translate(-50%, -100%) scale(1.08) } 70% { opacity: 1 } 100% { opacity: 0; transform: translate(-50%, -130%) scale(1) } }
+    #flash { position: fixed; inset: 0; background: #ff2a2a; opacity: 0; pointer-events: none; z-index: 2; transition: opacity .25s; }
+    #loading { position: fixed; bottom: 14px; left: 0; right: 0; text-align: center; font-size: 12px; opacity: .7; z-index: 4; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/addons/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div class="hud">
+    <div><div class="pill" id="score-hud">0</div><div class="pill" id="season-hud">Halloween</div><div class="season-track"><div id="season-progress"></div></div><div class="pill race-hud hidden" id="race-hud"><b id="race-clock">3:00</b><span id="race-pos"></span></div></div>
+    <div class="right">
+      <div class="top-row">
+        <div class="pill"><div class="coin-dot"></div><span id="coins-hud">0</span></div>
+        <button class="pill pause-btn hidden" id="pause-btn" aria-label="Pause">II</button>
+      </div>
+      <div class="pill ride-hud hidden" id="ride-hud"><span class="ride-icon">&#128761;</span><div class="ride-track"><div id="ride-bar"></div></div></div>
+      <div class="pill" id="best-hud">BEST 0</div>
+    </div>
+  </div>
+
+  <div id="flash"></div>
+
+  <div class="overlay" id="menu">
+    <div class="title">HOLIDAY<br />RUSH</div>
+    <div class="menu-row">
+      <button class="missions-btn" id="missions-btn"><b>★ <span id="menu-stars">0</span></b> &nbsp;Missions</button>
+      <button class="missions-btn" id="scores-btn"><b>&#127942;</b> &nbsp;High Scores</button>
+      <button class="missions-btn" id="outfits-btn"><b>&#127913;</b> &nbsp;Outfits</button>
+      <button class="missions-btn party-btn" id="party-btn"><b>&#127881;</b> &nbsp;Play Together</button>
+    </div>
+    <p class="subtitle intro">Run through the holidays: Halloween, Day of the Dead, Thanksgiving, Christmas and Easter. Dodge trains, jump barriers, slide under signs and collect candy.</p>
+    <div class="choose">Choose your runner</div>
+    <div class="picker-wrap">
+      <button class="pick-arrow" id="pick-prev" aria-label="Previous runners">&#8249;</button>
+      <div class="picker" id="picker" role="radiogroup" aria-label="Choose your runner">
+      <button class="pick" data-character="L" role="radio" aria-label="L"><img src="assets/portraits/L.webp" alt=""><span class="pick-name">L</span></button>
+      <button class="pick" data-character="Cruz" role="radio" aria-label="Cruz"><img src="assets/portraits/Cruz.webp" alt=""><span class="pick-name">Cruz</span></button>
+      <button class="pick" data-character="Miles" role="radio" aria-label="Miles"><img src="assets/portraits/Miles.webp" alt=""><span class="pick-name">Miles</span></button>
+      <button class="pick" data-character="Hoka" role="radio" aria-label="Hoka"><img src="assets/portraits/Hoka.webp" alt=""><span class="pick-name">Hoka</span></button>
+      <button class="pick" data-character="Perro" role="radio" aria-label="Perro"><img src="assets/portraits/Perro.webp" alt=""><span class="pick-name">Perro</span></button>
+      </div>
+      <button class="pick-arrow" id="pick-next" aria-label="More runners">&#8250;</button>
+    </div>
+    <div id="start-wrap" class="hidden">
+      <div class="choose">Start in</div>
+      <div id="start-holiday" role="group" aria-label="Choose where to start"></div>
+    </div>
+    <button class="who-chip" id="who-btn" type="button"><span class="who-face" id="who-face"></span><span><small>Playing as</small><b id="who-name">Who's playing?</b></span><span class="who-edit">Change</span></button>
+    <button class="btn" id="play-btn">Tap to play</button>
+    <div class="keys">
+      <b class="kb">← → / A D</b><span>Swipe left / right to change lanes</span>
+      <b class="kb">↑ / W / Space</b><span>Swipe up to jump</span>
+      <b class="kb">↓ / S</b><span>Swipe down to slide</span>
+    </div>
+    <p class="hint">At the end of each holiday, run into the family house to reach the next one.</p>
+  </div>
+
+  <div class="overlay hidden" id="paused">
+    <div class="title" style="font-size: clamp(34px, 7vw, 64px)">PAUSED</div>
+    <button class="btn" id="resume-btn">Resume</button>
+    <button class="btn secondary" id="quit-btn">Main menu</button>
+  </div>
+
+  <div class="overlay hidden" id="over">
+    <div class="title" style="font-size: clamp(34px, 7vw, 64px)">RUN OVER!</div>
+    <div id="new-best" class="new-best hidden">NEW BEST!</div>
+    <div class="stat">Score <span id="final-score">0</span></div>
+    <div class="stat">Candy <span id="final-coins">0</span></div>
+    <div class="stat" style="font-size:16px">Best <span id="final-best">0</span></div>
+    <div class="over-board" id="over-board"></div>
+    <div class="m-list" id="over-missions"></div>
+    <button class="btn" id="again-btn">Play again</button>
+    <div class="menu-row"><button class="btn secondary" id="over-missions-btn">Missions</button><button class="btn secondary" id="over-scores-btn">High Scores</button></div>
+    <button class="btn secondary" id="share-btn">&#128228; Share my score</button>
+  </div>
+
+  <div class="overlay hidden" id="missions">
+    <div class="m-head"><h2>MISSIONS</h2><div class="m-starpill"><b>★ <span class="m-stars">0</span></b></div></div>
+    <div class="m-section">Everyday</div>
+    <div class="m-list m-daily"></div>
+    <div class="m-section">Holiday missions</div>
+    <div class="m-holidays"></div>
+    <button class="btn" id="missions-close">Back</button>
+  </div>
+  <div class="overlay hidden" id="scores">
+    <div class="m-head"><h2>HIGH SCORES</h2></div>
+    <div class="tabs"><button class="tab on" data-tab="all">All time</button><button class="tab" data-tab="week">This week</button></div>
+    <div class="sc-list" id="sc-list"></div>
+    <div class="sc-status" id="sc-status"></div>
+    <button class="btn" id="scores-close">Back</button>
+  </div>
+  <div class="overlay hidden" id="name-dialog">
+    <div class="m-head"><h2>YOUR NAME</h2></div>
+    <p class="subtitle">Pick a name for the high-score board. Fun names only, no real names!</p>
+    <div class="name-chips" id="name-chips"></div>
+    <input id="name-input" maxlength="12" autocomplete="off" autocapitalize="words" spellcheck="false" placeholder="or type your own" />
+    <div class="name-why" id="name-why"></div>
+    <button class="btn" id="name-save">Save</button>
+    <button class="btn secondary" id="name-skip">Not now</button>
+  </div>
+  <div class="overlay hidden" id="outfits">
+    <div class="m-head"><h2>OUTFITS</h2><div class="m-starpill"><b>★ <span class="m-stars">0</span></b></div></div>
+    <p class="subtitle" id="outfit-for">For L</p>
+    <div class="of-grid" id="of-grid"></div>
+    <p class="subtitle" style="font-size:13px;opacity:.8">Earn stars by finishing missions. Buy an outfit once, and any runner can wear it.</p>
+    <button class="btn" id="outfits-close">Back</button>
+  </div>
+  <div class="overlay hidden" id="who">
+    <div class="m-head"><h2>WHO'S PLAYING?</h2></div>
+    <div class="m-section">Family</div>
+    <div class="who-grid" id="who-family"></div>
+    <div class="m-section" id="who-recent-h">Played on this device</div>
+    <div class="who-chips" id="who-recent"></div>
+    <div class="m-section">Guest</div>
+    <div class="who-guest">
+      <input id="who-input" maxlength="12" autocomplete="off" autocapitalize="words" placeholder="Type your name" />
+      <button class="btn small" id="who-go">I'm a guest</button>
+    </div>
+    <p class="who-why" id="who-why"></p>
+    <p class="subtitle" style="font-size:13px;opacity:.8">Guests pick any runner on the next screen.</p>
+    <button class="btn secondary" id="who-close">Back</button>
+  </div>
+  <div class="overlay hidden" id="party">
+    <div class="m-head"><h2>PLAY TOGETHER</h2></div>
+    <div id="pt-join" class="pt-view">
+      <p class="subtitle">Scan the QR code on the TV with your phone's camera, or type the room code from the TV:</p>
+      <div class="who-guest"><input id="pt-code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD" /><button class="btn small" id="pt-join-btn">Join</button></div>
+      <p class="who-why" id="pt-why"></p>
+      <p class="subtitle pt-small">No TV handy? <button class="linkish" id="pt-make">Make a room on this phone</button> and the others join with its code.</p>
+    </div>
+    <div id="pt-lobby" class="pt-view hidden">
+      <div class="pt-code">Room <b id="pt-room">----</b></div>
+      <p class="subtitle pt-small" id="pt-status"></p>
+      <div class="pt-players" id="pt-players"></div>
+      <div class="pt-start">
+        <button class="btn small" data-mode="timed">&#9201; Timed race (3 min)</button>
+        <button class="btn small secondary" data-mode="last">&#127942; Last one standing</button>
+      </div>
+      <p class="subtitle pt-small" id="pt-board-h">Tonight's best</p>
+      <div class="sc-list" id="pt-board"></div>
+      <button class="btn secondary small" id="pt-runner">Change my runner</button>
+    </div>
+    <button class="btn secondary" id="pt-leave">Back</button>
+  </div>
+  <div class="race-count hidden" id="race-count"><div id="race-count-n">3</div><small id="race-count-mode"></small></div>
+  <div class="overlay hidden" id="race-res">
+    <div class="title" id="rr-title" style="font-size: clamp(34px, 8vw, 60px)">TIME'S UP!</div>
+    <p class="subtitle" id="rr-sub"></p>
+    <div class="sc-list" id="rr-list"></div>
+    <button class="btn" id="rr-back">Back to the room</button>
+  </div>
+  <div id="toast"></div>
+  <div id="woof">Woof!</div>
+
+  <div id="loading">Loading…</div>
+
+  <script>
+    // Home-screen app: keep the game files for offline play (not in the one-file preview).
+    if (false) {
+      addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    }
+  </script>
+  <script type="module">
+  const status = document.getElementById('loading');
+  const report = error => { status.textContent = 'Game could not start: ' + (error?.message || error); console.error(error); };
+  window.addEventListener('error', event => report(event.error || event.message));
+  window.addEventListener('unhandledrejection', event => report(event.reason));
+  if (location.protocol === 'file:') {
+    status.textContent = 'Open Play-on-Mac.command or the standalone preview instead of index.html.';
+  } else {
+    import('./beta/src/main.js').catch(report);
+  }
+  </script>
+  <div id="holiday-card"><div class="hc-sub">WELCOME TO</div><div class="hc-name">Day of the Dead</div></div>
+</body>
+</html>

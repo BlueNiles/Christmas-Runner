@@ -1,0 +1,2091 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createSlideClip, createLandClip, skinnedBounds } from './character.js';
+import { Landmark, trainBlocksHouse, nearestSlot } from './landmark.js';
+import { TrainFleet } from './trains.js';
+import { attachSkateboard, addCapBrim, makeRideBoard } from './skateboard.js';
+import { BoardPickups } from './powerup.js';
+import * as Scores from './leaderboard.js';
+import * as Players from './players.js';
+import { PartyClient, MODES, standings } from './party.js';
+import { Ghosts } from './ghosts.js';
+import { OUTFITS, wearOutfit, outfitState } from './outfits.js';
+import { BonusHouses } from './bonushouses.js';
+import { Chaser, playBark, loadBark } from './chaser.js';
+import { Missions, renderMissions, renderOverMissions, toast } from './missions.js';
+import { World } from './world.js';
+import { holidayAt, holidayWeights, holidayPick, snowAt, HOLIDAY, HOLIDAYS, houseDistance } from './holidays.js';
+import * as P from './props.js';
+import { addWatch, addShirtFlutter, updateShirtFlutter, cruzRegions } from './cruz.js';
+
+// =====================================================================
+// CONFIG – tweak the feel of the game here
+// =====================================================================
+const CONFIG = {
+  // Drop a rigged/animated GLB (e.g. from Meshy or Tripo) at this path to replace
+  // the built-in runner. Clips whose names contain "run"/"walk", "jump" and
+  // "roll"/"slide" are picked up automatically. Set to '' to always use the built-in runner.
+  playerModel: globalThis.__runnerPrivateModelURL || 'assets/player.glb',
+  // Selectable characters (private family assets). The standalone preview injects blob URLs.
+  characters: {
+    L: { name: 'L', url: globalThis.__runnerPrivateModels?.L || globalThis.__runnerPrivateModelURL || 'assets/player.glb' },
+    Cruz: { name: 'Cruz', url: globalThis.__runnerPrivateModels?.Cruz || 'assets/cruz.glb' },
+    Miles: { name: 'Miles', url: globalThis.__runnerPrivateModels?.Miles || 'assets/miles.glb' },
+    Hoka: { name: 'Hoka', url: globalThis.__runnerPrivateModels?.Hoka || 'assets/hoka.glb' },
+    // Perro the chihuahua: shorter than the people (a cartoon-big chihuahua so he's easy to see)
+    Perro: { name: 'Perro', url: globalThis.__runnerPrivateModels?.Perro || 'assets/perro.glb', height: 1.3, touch: /(Leg|Hips|Spine|Head)$/ },
+  },
+  playerModelHeight: 1.75,        // model is auto-scaled to this height (metres)
+  playerModelRotationY: Math.PI, // most generated models face +Z; the runner runs toward -Z
+
+  laneWidth: 2.4,
+  startSpeed: 15,      // units per second
+  maxSpeed: 36,
+  acceleration: 0.22,  // speed gained per second
+  gravity: 42,
+  jumpVelocity: 13.5,  // peak ≈ 2.2 m: clears barriers, NOT trains (use the ramps)
+  rollDuration: 0.85,
+  movingTrainSpeed: 9,
+};
+
+// =====================================================================
+// Constants & helpers
+// =====================================================================
+const LANE_W = CONFIG.laneWidth;
+const TRAIN_H = 3.0;
+const TRAIN_W = 2.1;
+const RAMP_LEN = 7;
+const TILE_LEN = 40;
+const NUM_TILES = 6;
+const SPAWN_AHEAD = 170;
+const DESPAWN_BEHIND = 20;
+const PLAYER_HALF_W = 0.32;
+const PLAYER_HALF_D = 0.3;
+const STAND_H = 1.75;
+const ROLL_H = 1.1; // L's slide pose is ~1.15 m tall; overhead signs start at 1.35 m
+const TOP_SNAP = 0.45; // how far below a train roof you can be and still land on it
+
+const laneX = (l) => (l - 1) * LANE_W;
+// The course (rows of obstacles, coins and skateboards) draws from rng(). In a race every
+// phone seeds it with the race's number, so everyone gets exactly the same track. Looks-only
+// randomness keeps using Math.random so it can never knock the course out of step.
+let rng = Math.random;
+function mulberry32(a) {
+  return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function setCourseSeed(seed) { rng = seed == null ? Math.random : mulberry32(seed); }
+// set by party races before a run starts (null: a normal run with a random course)
+const raceSetup = { seed: null };
+const courseLog = []; // what this run's course has spawned so far (tests compare two phones)
+const rand = (a, b) => a + rng() * (b - a);
+const pick = (arr) => arr[Math.floor(rng() * arr.length)];
+const pickAny = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const damp = (k, dt) => 1 - Math.exp(-k * dt);
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function weighted(weights) {
+  let total = 0;
+  for (const k in weights) total += weights[k];
+  let r = rng() * total;
+  for (const k in weights) {
+    r -= weights[k];
+    if (r <= 0 && weights[k] > 0) return k;
+  }
+  return 'low';
+}
+
+// =====================================================================
+// Renderer, scene, camera
+// =====================================================================
+const canvas = document.getElementById('game');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+// Adaptive resolution: start sharp, step down only if frames are consistently slow.
+const isPhone = Math.min(window.innerWidth, window.innerHeight) < 700;
+const maxPixelRatio = Math.min(window.devicePixelRatio || 1, isPhone ? 1.6 : 1.5);
+const minPixelRatio = Math.min(maxPixelRatio, 0.75);
+let renderRatio = maxPixelRatio, renderAvg = 16.7, qualityClock = 0, fastStreak = 0;
+const quality = { trial: null, holdUntil: 0 };
+renderer.setPixelRatio(renderRatio);
+renderer.setSize(window.innerWidth, window.innerHeight);
+const drawSize = new THREE.Vector2();
+let pixelScale = 400;
+function updatePixelScale() { renderer.getDrawingBufferSize(drawSize); pixelScale = drawSize.y / 2; }
+updatePixelScale();
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x4a3560);
+scene.fog = new THREE.Fog(0x4a3560, 18, 105);
+
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 400);
+camera.position.set(0, 4.3, 7.8);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  updatePixelScale();
+});
+
+// =====================================================================
+// Textures & materials
+// =====================================================================
+function canvasTexture(w, h, draw, rx = 1, ry = 1) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(rx, ry);
+  t.anisotropy = 4;
+  return t;
+}
+const gravelTex = canvasTexture(256, 256, (g, w, h) => {
+  g.fillStyle = '#e0e0e0';
+  g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 2500; i++) {
+    const v = 179 + Math.random() * 65;
+    g.fillStyle = `rgb(${v},${v},${v})`;
+    g.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 3, 2 + Math.random() * 3);
+  }
+}, 8, 6);
+
+const lambert = (color) => new THREE.MeshLambertMaterial({ color });
+const MAT = {
+  // train body palettes (white body geometry is tinted by these)
+  trainsHalloween: [0x5b2a86, 0xd8641c, 0x2f4a3a, 0xbfb59a, 0x7a1f2b].map(lambert),
+  trainsChristmas: [0xc8323c, 0x1f7a4d, 0xd9a93a, 0xdfe9f2, 0x2b5fa8].map(lambert),
+  trainsDead: [0xd6246e, 0x16a0a8, 0x7a2bb0, 0xf2a33a].map(lambert),
+  trainsThanksgiving: [0x8a4a22, 0xc98a4a, 0x6a7a4a, 0xa84a2a].map(lambert),
+  trainsEaster: [0xff9ec7, 0x9fd8ff, 0xfff08a, 0xb8f59a, 0xd6b0ff].map(lambert),
+  // built-in fallback runner
+  hoodie: lambert(0xff7a1a),
+  pants: lambert(0x2b4c8c),
+  skin: lambert(0xf1c27d),
+  cap: lambert(0xe8253b),
+  shoe: lambert(0xffffff),
+};
+
+const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+function box(mat, sx, sy, sz, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(UNIT_BOX, mat);
+  m.scale.set(sx, sy, sz);
+  m.position.set(x, y, z);
+  return m;
+}
+
+// =====================================================================
+// World: neighbourhood tiles, Halloween → Christmas, weather
+// =====================================================================
+const world = new World(scene, { tileLen: TILE_LEN, numTiles: NUM_TILES, laneW: LANE_W, gravelTex });
+const tileZ = [];
+for (let i = 0; i < NUM_TILES; i++) tileZ.push(0);
+// The family's own house (private asset) stands on the street as a landmark.
+const landmark = new Landmark(scene, { url: globalThis.__runnerPrivateModels?.House || 'assets/house.glb', frontX: world.edgeX + 6, pathMat: world.pathMat });
+const bonusHouses = new BonusHouses(scene, { frontX: world.edgeX + 6 });
+world.skipHouse = (z, side) => landmark.blocks(z, side) || bonusHouses.blocks(z, side);
+const trainModels = {};
+for (const [k, v] of Object.entries(globalThis.__runnerPrivateModels || {})) if (k.startsWith('train-')) trainModels[k.slice(6)] = v;
+const trains = new TrainFleet(scene, { width: TRAIN_W, height: TRAIN_H, models: trainModels });
+// Perro guards the family house: he chases whoever comes back out (unless you are Perro).
+const chaser = new Chaser(scene, { url: globalThis.__runnerPrivateModels?.Perro || 'assets/perro.glb', height: 0.8, fenceX: world.edgeX });
+let chaseClock = 0;
+// Skateboard power-up: pickups on the track and the board the runner rides.
+const pickups = new BoardPickups(scene);
+const RIDE = { time: 10, milesTime: 15, boost: 1.15, every: 380 };
+let rideBoard = null, rideBoardArt = null, lastPickupD = 0;
+function rideMesh() {
+  const art = characterId === 'Miles';
+  if (art) return (rideBoardArt ||= makeRideBoard({ art: true }));
+  return (rideBoard ||= makeRideBoard());
+}
+function startRide() {
+  G.ride = characterId === 'Miles' ? RIDE.milesTime : RIDE.time;
+  G.rideMax = G.ride;
+  for (const b of [rideBoard, rideBoardArt]) if (b) b.removeFromParent();
+  const b = rideMesh();
+  runner.root.add(b);
+  b.position.set(0, 0, 0);
+  if (glb?.board) glb.board.visible = false; // Miles: his hand-held deck is under his feet now
+  ui.rideHud.classList.remove('hidden');
+  beep(660, 0.1, 'square', 0.04, 1.6); setTimeout(() => beep(990, 0.14, 'square', 0.04, 1.3), 90);
+}
+function endRide(broken = false) {
+  G.ride = 0;
+  for (const b of [rideBoard, rideBoardArt]) if (b) b.removeFromParent();
+  if (glb?.board) glb.board.visible = true;
+  ui.rideHud.classList.add('hidden');
+  if (broken) { flash(0.5); G.shake = 0.4; G.safe = 1.2; beep(240, 0.25, 'sawtooth', 0.05, 0.4); }
+  else beep(520, 0.12, 'triangle', 0.04, 0.6);
+}
+let testTimeScale = 1; // test hook: slow motion
+const themeLabel = document.getElementById('season-hud');
+const seasonMeter = document.getElementById('season-progress');
+let seasonMix = -1, currentSeason = '', holiday = holidayAt(0), weights = holidayWeights(0);
+function setSeason(distance, force = false) {
+  holiday = holidayAt(distance);
+  weights = holidayWeights(distance);
+  world.setSeason(holiday, force);
+  seasonMix = snowAt(distance);
+  const name = holiday.name;
+  if (name !== currentSeason || force) {
+    currentSeason = name;
+    themeLabel.textContent = name;
+    themeLabel.dataset.season = name;
+    themeLabel.style.color = holiday.color;
+  }
+  const pct = Math.round(holiday.progress * 100);
+  if (pct !== setSeason.pct) { setSeason.pct = pct; seasonMeter.style.width = pct + '%'; }
+}
+
+// =====================================================================
+// Obstacles: trains, ramps, barriers (pooled, one or two draw calls each)
+// =====================================================================
+const rampShape = new THREE.Shape();
+rampShape.moveTo(0, 0);
+rampShape.lineTo(0, TRAIN_H);
+rampShape.lineTo(RAMP_LEN, 0);
+rampShape.closePath();
+const rampGeo = new THREE.ExtrudeGeometry(rampShape, { depth: TRAIN_W - 0.1, bevelEnabled: false });
+rampGeo.rotateY(-Math.PI / 2); // shape x -> +z (toward the player), extrude depth -> -x
+rampGeo.translate((TRAIN_W - 0.1) / 2, 0, 0);
+
+const themeAt = (z) => holidayPick(-z);
+const geoCache = new Map();
+function cached(key, make) {
+  let g = geoCache.get(key);
+  if (!g) geoCache.set(key, (g = make()));
+  return g;
+}
+const pools = new Map();
+function acquire(kind, make) {
+  let list = pools.get(kind);
+  if (!list) pools.set(kind, (list = []));
+  const obj = list.pop() || make();
+  obj.visible = true;
+  if (!obj.parent) scene.add(obj);
+  return obj;
+}
+function release(kind, obj) {
+  obj.visible = false;
+  pools.get(kind).push(obj);
+}
+
+function makeTrain(L, withRamp, moving, theme) {
+  const g = acquire('train', () => {
+    const grp = new THREE.Group();
+    grp.add(new THREE.Mesh(undefined, MAT.trainsHalloween[0]), new THREE.Mesh(undefined, P.glowVC), new THREE.Mesh(rampGeo, world.rampMat));
+    return grp;
+  });
+  const [body, detail, ramp] = g.children;
+  body.geometry = cached('tb' + L, () => P.trainBodyGeo(L));
+  body.material = pickAny({ christmas: MAT.trainsChristmas, dead: MAT.trainsDead, thanksgiving: MAT.trainsThanksgiving, easter: MAT.trainsEaster }[theme] || MAT.trainsHalloween);
+  detail.geometry = cached(`td${L}${theme}${moving}`, () => P.trainDetailGeo(L, theme, moving));
+  // The Meshy trains when they have loaded; the simple box trains until then.
+  const fancy = trains.build(g, L, moving, theme);
+  body.visible = detail.visible = !fancy;
+  ramp.visible = withRamp;
+  return g;
+}
+const BARRIERS = {
+  halloween: { low: P.lowHalloweenGeo, lowGlow: P.lowHalloweenGlowGeo, high: P.highHalloweenGeo, highGlow: P.highHalloweenGlowGeo },
+  dead: { low: P.lowDeadGeo, lowGlow: P.lowDeadGlowGeo, high: P.highDeadGeo, highGlow: P.highDeadGlowGeo },
+  thanksgiving: { low: P.lowThanksGeo, high: P.highThanksGeo },
+  christmas: { low: P.lowChristmasGeo, high: P.highChristmasGeo, highGlow: P.highChristmasGlowGeo },
+  easter: { low: P.lowEasterGeo, high: P.highEasterGeo },
+};
+function makeBarrier(type, theme) {
+  const kind = type + theme;
+  const B = BARRIERS[theme] || BARRIERS.halloween;
+  const g = acquire(kind, () => {
+    const grp = new THREE.Group();
+    grp.add(new THREE.Mesh(cached(kind, B[type]), P.litVC));
+    const glowMake = B[type + 'Glow'];
+    if (glowMake) grp.add(new THREE.Mesh(cached(kind + 'g', glowMake), P.glowVC));
+    return grp;
+  });
+  g.userData.kind = kind;
+  return g;
+}
+
+// Collectibles: two instanced batches (Halloween sweets / candy canes).
+const COIN_CAP = 220;
+const coinBatches = {
+  candy: new THREE.InstancedMesh(P.candyGeo(), P.litVC, COIN_CAP),
+  skull: new THREE.InstancedMesh(P.sugarSkullCoinGeo(), P.litVC, COIN_CAP),
+  corn: new THREE.InstancedMesh(P.candyCornGeo(), P.litVC, COIN_CAP),
+  cane: new THREE.InstancedMesh(P.caneGeo(1.15), P.litVC, COIN_CAP),
+  egg: new THREE.InstancedMesh(P.eggCoinGeo(), P.litVC, COIN_CAP),
+};
+const COIN_KIND = { halloween: 'candy', dead: 'skull', thanksgiving: 'corn', christmas: 'cane', easter: 'egg' };
+const COIN_HOLIDAY = Object.fromEntries(Object.entries(COIN_KIND).map(([h, k]) => [k, h]));
+// Visible candy is kept packed at the front of each batch (mesh.count), so the
+// GPU only draws real sweets.
+const coinSlots = { candy: [], skull: [], corn: [], cane: [], egg: [] };
+for (const mesh of Object.values(coinBatches)) {
+  mesh.frustumCulled = false;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.count = 0;
+  scene.add(mesh);
+}
+const _cm = new THREE.Matrix4(), _cq = new THREE.Quaternion(), _ce = new THREE.Euler(), _cp = new THREE.Vector3(), _cs = new THREE.Vector3(1, 1, 1);
+
+// =====================================================================
+// Player (built-in blocky runner, optionally replaced by a GLB)
+// =====================================================================
+function makeRunner() {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+  body.add(box(MAT.hoodie, 0.7, 0.72, 0.42, 0, 1.17, 0));
+  body.add(box(MAT.skin, 0.44, 0.44, 0.42, 0, 1.78, 0));
+  body.add(box(MAT.cap, 0.48, 0.14, 0.46, 0, 2.0, 0));
+  body.add(box(MAT.cap, 0.4, 0.05, 0.25, 0, 1.95, 0.3)); // cap brim (faces camera = backwards cap)
+  const limb = (mat, w, h, x, y) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, y, 0);
+    pivot.add(box(mat, w, h, w, 0, -h / 2, 0));
+    body.add(pivot);
+    return pivot;
+  };
+  const armL = limb(MAT.hoodie, 0.18, 0.66, -0.45, 1.5);
+  const armR = limb(MAT.hoodie, 0.18, 0.66, 0.45, 1.5);
+  const legL = limb(MAT.pants, 0.24, 0.8, -0.18, 0.82);
+  const legR = limb(MAT.pants, 0.24, 0.8, 0.18, 0.82);
+  legL.add(box(MAT.shoe, 0.28, 0.14, 0.38, 0, -0.78, -0.05));
+  legR.add(box(MAT.shoe, 0.28, 0.14, 0.38, 0, -0.78, -0.05));
+  scene.add(root);
+  return { root, body, armL, armR, legL, legR };
+}
+const runner = makeRunner();
+const contactShadow = new THREE.Mesh(new THREE.CircleGeometry(1,20),new THREE.MeshBasicMaterial({color:0x171827,transparent:true,opacity:.24,depthWrite:false}));
+contactShadow.rotation.x=-Math.PI/2;contactShadow.scale.set(.54,.38,1);
+scene.add(contactShadow);
+
+// Optional GLB character
+let glb = null;
+let modelStatus = CONFIG.playerModel ? 'loading' : 'fallback';
+const playButton = document.getElementById('play-btn');
+const loadLabel = document.getElementById('loading');
+if (CONFIG.playerModel) playButton.disabled = true;
+function finishModelLoad(status) {
+  modelStatus = status === 'fallback' && glb ? 'ready' : status;
+  playButton.disabled = false;
+  document.querySelectorAll('.pick.loading').forEach((b) => b.classList.remove('loading'));
+  loadLabel.textContent = status === 'ready' ? '' : 'Character unavailable — using the default runner.';
+}
+function inPlaceJump(clip, restHips) {
+  // The source clip contains two leaps and forward travel. Use the main leap only, in place.
+  // The hip height is capped at the character's own standing height (L: 0.59, Cruz: ~0.95 in
+  // their skeleton units) so the game's physics alone decides how high he goes.
+  const jump = THREE.AnimationUtils.subclip(clip, 'RunnerJump', 33, 82, 30);
+  const [rx, ry, rz] = restHips || [0, 0.59, 0];
+  for (const track of jump.tracks) {
+    if (!/Hips.position$/.test(track.name)) continue;
+    for (let i = 0; i < track.values.length; i += 3) {
+      track.values[i] = rx;
+      track.values[i + 1] = Math.min(ry * 0.982, track.values[i + 1]);
+      track.values[i + 2] = rz;
+    }
+  }
+  return jump;
+}
+const characterCache = new Map(); // id -> prepared glb record
+let onRunnerPicked = null; // set by Play Together: tell the room when you switch runner
+let characterId = (() => { try { return localStorage.getItem('holidayRushCharacter') || 'L'; } catch { return 'L'; } })();
+if (!CONFIG.characters[characterId]) characterId = 'L';
+function useCharacter(rec) {
+  if (glb && glb !== rec) glb.pivot.visible = false;
+  glb = rec;
+  if (rec) { rec.pivot.visible = true; runner.body.visible = false; }
+}
+function loadCharacter(id) {
+  characterId = id;
+  onRunnerPicked?.(id);
+  try { localStorage.setItem('holidayRushCharacter', id); } catch { /* private mode */ }
+  document.querySelectorAll('[data-character]').forEach((b) => {
+    const on = b.dataset.character === id;
+    b.classList.toggle('selected', on);
+    b.setAttribute('aria-checked', on);
+    b.classList.toggle('loading', on && !characterCache.has(id));
+  });
+  if (typeof showSelectedCard === 'function') showSelectedCard();
+  if (characterCache.has(id)) { useCharacter(characterCache.get(id)); playGlbAction(G.state === 'menu' ? 'idle' : 'run'); finishModelLoad('ready'); return; }
+  modelStatus = 'loading';
+  playButton.disabled = true;
+  const label = CONFIG.characters[id].name;
+  new GLTFLoader().load(
+    CONFIG.characters[id].url,
+    (gltf) => {
+      if (characterId !== id) return; // another character was picked meanwhile
+      try {
+      const model = gltf.scene;
+      model.traverse((o) => {
+        if (o.isMesh) {
+          o.frustumCulled = false;
+        }
+      });
+      const inner = new THREE.Group();
+      inner.add(model);
+      let bb = new THREE.Box3().setFromObject(model);
+      const size = bb.getSize(new THREE.Vector3());
+      model.scale.setScalar((CONFIG.characters[id].height || CONFIG.playerModelHeight) / (size.y || 1));
+      bb = new THREE.Box3().setFromObject(model);
+      const c = bb.getCenter(new THREE.Vector3());
+      model.position.set(-c.x, -bb.min.y, -c.z);
+      const pivot = new THREE.Group();
+      pivot.add(inner);
+      inner.rotation.y = CONFIG.playerModelRotationY;
+      runner.root.add(pivot);
+
+      const mixer = new THREE.AnimationMixer(model);
+      const clips = gltf.animations || [];
+      const find = (...names) => clips.find((cl) => names.some((n) => cl.name.toLowerCase().includes(n)));
+      const actions = {};
+      const runClip = find('run', 'sprint', 'jog', 'walk') || clips[0];
+      const jumpClip = find('jump');
+      const idleClip = find('idle');
+      const rollClip = find('roll', 'slide', 'crouch');
+      if (runClip) actions.run = mixer.clipAction(runClip);
+      if (idleClip) actions.idle = mixer.clipAction(idleClip);
+      if (jumpClip) {
+        let hipsBone = null;
+        model.traverse((o) => { if (!hipsBone && o.isBone && /Hips$/.test(o.name)) hipsBone = o; });
+        actions.jump = mixer.clipAction(inPlaceJump(jumpClip, hipsBone?.position.toArray()));
+        actions.jump.setLoop(THREE.LoopOnce, 1);
+        actions.jump.clampWhenFinished = true;
+        actions.jump.setEffectiveTimeScale(actions.jump.getClip().duration / (2 * CONFIG.jumpVelocity / CONFIG.gravity));
+      }
+      const base = runClip ? { clip: runClip, time: Math.min(0.15, runClip.duration / 2) } : null;
+      const slide = rollClip ? { clip: rollClip, height: ROLL_H } : createSlideClip(model, CONFIG.rollDuration, base);
+      if (slide) {
+        actions.roll = mixer.clipAction(slide.clip);
+        actions.roll.setLoop(THREE.LoopOnce, 1);
+        actions.roll.clampWhenFinished = true;
+      }
+      const land = createLandClip(model, base);
+      if (land) {
+        actions.land = mixer.clipAction(land.clip);
+        actions.land.setLoop(THREE.LoopOnce, 1);
+        actions.land.clampWhenFinished = true;
+      }
+      const initial = actions.idle || actions.run;
+      initial?.play();
+      // Foot lock: remember the four foot/toe bones and how far the soles sit below them,
+      // so blends between animations can never push a foot through the ground.
+      // Sample ~600 surface points on the parts that can touch the ground (feet, hands, hips)
+      // and track their skinned height each frame.
+      const feet = [];
+      model.traverse((o) => {
+        if (!o.isSkinnedMesh) return;
+        const bones = o.skeleton.bones, si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
+        const touchRe = CONFIG.characters[id].touch || /(Foot|ToeBase|Toe_End|Hand|Hips)/;
+        const touchy = new Set(bones.map((b, i) => (touchRe.test(b.name) ? i : -1)).filter((i) => i >= 0));
+        const cand = [];
+        for (let i = 0; i < si.count; i++) {
+          let best = 0, bi = -1;
+          for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k); if (w > best) { best = w; bi = si.getComponent(i, k); } }
+          if (touchy.has(bi)) cand.push(i);
+        }
+        const step = Math.max(1, Math.floor(cand.length / 600));
+        for (let k = 0; k < cand.length; k += step) feet.push([o, cand[k]]);
+      });
+      const footMinY = () => {
+        let m = Infinity;
+        for (const [mesh, i] of feet) { mesh.getVertexPosition(i, _footV); _footV.applyMatrix4(mesh.matrixWorld); if (_footV.y < m) m = _footV.y; }
+        return m;
+      };
+      const sole = 0;
+      const rec = { id, pivot, model, mixer, actions, current: initial || null, feet, sole, footMinY };
+      characterCache.set(id, rec);
+      characterExtras(id, rec);
+      useCharacter(rec);
+      finishModelLoad('ready');
+      console.info('[runner] Loaded model with clips:', clips.map((cl) => cl.name));
+      } catch (error) {
+        console.error('Runner model setup failed:', error);
+        if (!glb) runner.body.visible = true;
+        finishModelLoad('fallback');
+      }
+    },
+    (event) => { if (modelStatus === 'loading' && event.lengthComputable && event.total) loadLabel.textContent = `Loading ${label}… ` + Math.round(event.loaded / event.total * 100) + '%'; },
+    (error) => { console.error('Runner model load failed:', error); if (!glb) runner.body.visible = true; finishModelLoad('fallback'); }
+  );
+}
+// Per-character touches (Cruz's watch and shirt); filled in by characterExtras below.
+function characterExtras(id, rec) {
+  const extra = CHARACTER_EXTRAS[id];
+  if (extra) extra(rec);
+  wearOutfit(rec, outfitState.wearing(id));
+}
+const CHARACTER_EXTRAS = {
+  Miles(rec) {
+    rec.brim = addCapBrim(rec);
+    rec.board = attachSkateboard(rec, rec.actions.run?.getClip());
+  },
+  Cruz(rec) {
+    rec.watch = addWatch(rec.model);
+    rec.flutter = addShirtFlutter(rec.model, cruzRegions(rec.model));
+    console.info('[runner] Cruz extras: watch triangles', rec.watch?.painted, 'flutter vertices', rec.flutter.flutterVerts);
+  },
+};
+// Character carousel: three cards at a time; arrows or a swipe show the next ones.
+const picker = document.getElementById('picker');
+const pickPrev = document.getElementById('pick-prev'), pickNext = document.getElementById('pick-next');
+function updatePickArrows() {
+  if (!picker) return;
+  pickPrev.disabled = picker.scrollLeft < 4;
+  pickNext.disabled = picker.scrollLeft + picker.clientWidth > picker.scrollWidth - 4;
+}
+function scrollPicker(dir) {
+  const card = picker.querySelector('.pick');
+  const step = card ? card.getBoundingClientRect().width + parseFloat(getComputedStyle(picker).columnGap || 0) : picker.clientWidth / 3;
+  picker.scrollBy({ left: dir * step, behavior: 'smooth' });
+}
+function showSelectedCard() {
+  const sel = picker?.querySelector('.pick.selected');
+  if (!sel) return;
+  const l = sel.offsetLeft - picker.offsetLeft, r = l + sel.offsetWidth;
+  if (l < picker.scrollLeft) picker.scrollTo({ left: l, behavior: 'smooth' });
+  else if (r > picker.scrollLeft + picker.clientWidth) picker.scrollTo({ left: r - picker.clientWidth, behavior: 'smooth' });
+}
+if (picker) {
+  for (const [b, d] of [[pickPrev, -1], [pickNext, 1]]) {
+    b.addEventListener('pointerdown', (e) => e.stopPropagation());
+    b.addEventListener('click', (e) => { e.stopPropagation(); scrollPicker(d); });
+  }
+  picker.addEventListener('scroll', updatePickArrows, { passive: true });
+  window.addEventListener('resize', updatePickArrows);
+  requestAnimationFrame(() => { showSelectedCard(); updatePickArrows(); });
+}
+document.querySelectorAll('[data-character]').forEach((b) => b.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (b.dataset.character !== characterId || modelStatus !== 'loading') loadCharacter(b.dataset.character);
+}));
+if (CONFIG.playerModel) loadCharacter(characterId);
+
+
+// Cross-fade times (seconds) tuned per transition so every change reads as one motion.
+const FADES = { roll: 0.09, jump: 0.08, land: 0.06, run: 0.14, idle: 0.3 };
+let glbWant = '';
+function playGlbAction(name) {
+  if (!glb) return;
+  const next = glb.actions[name] || glb.actions.run;
+  if (!next || next === glb.current) return;
+  let fade = FADES[name] ?? 0.12;
+  if (glbWant === 'roll' && name === 'run') fade = 0.16; // rise out of the slide
+  glbWant = name;
+  next.reset().setEffectiveWeight(1).fadeIn(fade).play();
+  // A slide that starts late (fast-drop from a jump) plays faster so it ends with the slide.
+  if (name === 'roll') next.setEffectiveTimeScale(CONFIG.rollDuration / Math.max(0.35, G.rollTimer));
+  if (glb.current) glb.current.fadeOut(fade);
+  glb.current = next;
+}
+
+// =====================================================================
+// Audio (tiny synth blips, no files needed)
+// =====================================================================
+let actx = null;
+function ensureAudio() {
+  try {
+    if (!actx) { actx = new (window.AudioContext || window.webkitAudioContext)(); loadBark(actx, globalThis.__runnerBarkURL || 'assets/sounds/perro-bark.mp3'); }
+    if (actx.state === 'suspended') actx.resume();
+  } catch {
+    actx = null;
+  }
+}
+function beep(freq, dur = 0.08, type = 'square', vol = 0.04, slide = 1) {
+  if (!actx) return;
+  const t = actx.currentTime;
+  const o = actx.createOscillator();
+  const g = actx.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  if (slide !== 1) o.frequency.exponentialRampToValueAtTime(freq * slide, t + dur);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(actx.destination);
+  o.start(t);
+  o.stop(t + dur + 0.02);
+}
+
+// =====================================================================
+// Game state
+// =====================================================================
+const ui = {
+  score: document.getElementById('score-hud'),
+  coins: document.getElementById('coins-hud'),
+  best: document.getElementById('best-hud'),
+  menu: document.getElementById('menu'),
+  over: document.getElementById('over'),
+  finalScore: document.getElementById('final-score'),
+  finalCoins: document.getElementById('final-coins'),
+  finalBest: document.getElementById('final-best'),
+  newBest: document.getElementById('new-best'),
+  flash: document.getElementById('flash'),
+  loading: document.getElementById('loading'),
+  pauseBtn: document.getElementById('pause-btn'),
+  paused: document.getElementById('paused'),
+  card: document.getElementById('holiday-card'),
+  rideHud: document.getElementById('ride-hud'),
+  rideBar: document.getElementById('ride-bar'),
+  overTitle: document.querySelector('#over .title'),
+};
+
+function loadBest() {
+  try {
+    return Number(localStorage.getItem('subwayRushBest')) || 0;
+  } catch {
+    return 0;
+  }
+}
+function saveBest(v) {
+  try {
+    localStorage.setItem('subwayRushBest', String(v));
+  } catch {
+    /* storage unavailable – keep best in memory only */
+  }
+}
+
+const G = {
+  state: 'menu', // menu | playing | crashed | over
+  px: 0, py: 0, pz: 0, vy: 0,
+  lane: 1, prevLane: 1,
+  speed: CONFIG.startSpeed,
+  grounded: true,
+  rollTimer: 0,
+  landTimer: 0,
+  lean: 0,
+  stumbleTimer: 0,
+  crashTimer: 0,
+  shake: 0,
+  phase: 0,
+  coins: 0,
+  score: 0,
+  best: loadBest(),
+  nextRowZ: -45,
+  laneEnd: [Infinity, Infinity, Infinity],
+  overAt: 0,
+};
+let testInvincible = false; // automated tests only
+let testCamera = null;
+const obstacles = [];
+const coins = [];
+ui.best.textContent = `BEST ${G.best}`;
+
+// ---------------------------------------------------------------- start at a holiday you've reached
+const REACH_KEY = 'holidayRushReached', START_KEY = 'holidayRushStart';
+const startPick = {
+  reached: (() => { try { return new Set(JSON.parse(localStorage.getItem(REACH_KEY)) || [0]); } catch { return new Set([0]); } })(),
+  index: (() => { const v = +localStorage.getItem(START_KEY); return Number.isInteger(v) && v >= 0 && v < HOLIDAYS.length ? v : 0; })(),
+};
+if (!startPick.reached.has(startPick.index)) startPick.index = 0;
+function markReached(i) {
+  if (startPick.reached.has(i)) return;
+  startPick.reached.add(i);
+  try { localStorage.setItem(REACH_KEY, JSON.stringify([...startPick.reached])); } catch { /* private mode */ }
+  renderStartPicker();
+  toast(toastEl, { text: `${HOLIDAYS[i].name} unlocked! Start there from the menu next time.` });
+}
+function renderStartPicker() {
+  const el = document.getElementById('start-holiday');
+  if (!el) return;
+  const icons = ['\u{1F383}', '\u{1F480}', '\u{1F983}', '\u{1F384}', '\u{1F430}'];
+  el.innerHTML = HOLIDAYS.map((h, i) => {
+    const open = startPick.reached.has(i), on = i === startPick.index;
+    return `<button class="sh${on ? ' on' : ''}" data-i="${i}" ${open ? '' : 'disabled'} aria-pressed="${on}" title="${open ? 'Start in ' + h.name : 'Reach ' + h.name + ' to start there'}">` +
+      `<span class="sh-i">${open ? icons[i] : '\u{1F512}'}</span><span class="sh-n">${h.name.replace('Day of the Dead', 'Day of the Dead').replace('Thanksgiving', 'Thanks-giving')}</span></button>`;
+  }).join('');
+  document.getElementById('start-wrap')?.classList.toggle('hidden', startPick.reached.size < 2);
+}
+document.getElementById('start-holiday')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const b = e.target.closest('button[data-i]');
+  if (!b || b.disabled) return;
+  startPick.index = +b.dataset.i;
+  try { localStorage.setItem(START_KEY, String(startPick.index)); } catch { /* private mode */ }
+  renderStartPicker();
+});
+document.getElementById('start-holiday')?.addEventListener('pointerdown', (e) => e.stopPropagation());
+renderStartPicker();
+
+function resetGame() {
+  for (const o of obstacles) release(o.poolKind, o.mesh);
+  obstacles.length = 0;
+  for (const c of coins) freeCoin(c);
+  coins.length = 0;
+  Object.assign(G, {
+    px: 0, py: 0, pz: 0, vy: 0, lane: 1, prevLane: 1,
+    speed: CONFIG.startSpeed, grounded: true, rollTimer: 0, landTimer: 0, lean: 0, stumbleTimer: 0,
+    crashTimer: 0, shake: 0, phase: 0, coins: 0, score: 0, nextRowZ: -45,
+    laneEnd: [Infinity, Infinity, Infinity], raceSeed: raceSetup.seed,
+  });
+  setCourseSeed(raceSetup.seed);
+  courseLog.length = 0;
+  // start at the beginning of the chosen holiday; the score counts from here
+  G.startD = (raceSetup.seed != null ? 0 : startPick.index) * HOLIDAY.length; // races start in Halloween
+  G.pz = -G.startD; G.nextRowZ = G.pz - 45;
+  for (let i = 0; i < NUM_TILES; i++) {
+    tileZ[i] = Math.round(G.pz / TILE_LEN) * TILE_LEN + TILE_LEN - i * TILE_LEN;
+    world.layoutTile(i, tileZ[i]);
+  }
+  setSeason(G.startD, true);
+  landmark.reset(G.pz);
+  landmark.manual = false;
+  HR.phase = ''; HR.slot = -1; HR.ease = 0; chaser.stop(); G.caught = false;
+  if (G.ride > 0) endRide(); G.ride = 0; G.safe = 0; pickups.clear(); lastPickupD = G.startD; G.runSecs = 0; G.testRun = false;
+  runner.root.visible = true; contactShadow.visible = true;
+  runner.root.rotation.set(0, 0, 0);
+  runner.root.position.set(0, 0, G.pz);
+  runner.body.scale.set(1, 1, 1);
+  if (glb) glb.pivot.scale.set(1, 1, 1);
+  playGlbAction('run');
+  spawnAhead();
+}
+
+function startGame() {
+  if (modelStatus === 'loading' || missionsOpen) return;
+  if (party.code && !race.on) { openParty(); return; }
+  ensureAudio();
+  resetGame();
+  G.state = 'playing';
+  ui.menu.classList.add('hidden');
+  ui.over.classList.add('hidden');
+  ui.paused.classList.add('hidden');
+  ui.pauseBtn.classList.remove('hidden');
+  missions.refresh();
+  missions.event('runStart');
+  beep(520, 0.1, 'square', 0.04, 1.5);
+}
+
+function pauseGame() {
+  if (G.state !== 'playing' || race.on) return;
+  G.state = 'paused';
+  ui.paused.classList.remove('hidden');
+  ui.pauseBtn.textContent = '\u25B6';
+}
+function resumeGame() {
+  if (G.state !== 'paused') return;
+  G.state = 'playing';
+  ui.paused.classList.add('hidden');
+  ui.pauseBtn.textContent = 'II';
+}
+function quitToMenu() {
+  if (G.state !== 'paused' && G.state !== 'over') return;
+  ui.paused.classList.add('hidden');
+  ui.over.classList.add('hidden');
+  ui.pauseBtn.classList.add('hidden');
+  ui.pauseBtn.textContent = 'II';
+  resetGame();
+  G.state = 'menu';
+  ui.menu.classList.remove('hidden');
+}
+
+function gameOver() {
+  if (race.on) { raceOut(); return; }
+  G.state = 'over';
+  ui.pauseBtn.classList.add('hidden');
+  G.overAt = performance.now();
+  const isBest = G.score > G.best;
+  if (isBest) {
+    G.best = G.score;
+    saveBest(G.best);
+  }
+  ui.finalScore.textContent = G.score;
+  ui.finalCoins.textContent = G.coins;
+  ui.finalBest.textContent = G.best;
+  ui.best.textContent = `BEST ${G.best}`;
+  ui.newBest.classList.toggle('hidden', !isBest);
+  ui.overTitle.textContent = G.caught ? 'PERRO GOT YOU!' : 'RUN OVER!';
+  postRun();
+  missions.runEnd();
+  renderOverMissions(document.getElementById('over-missions'), missions);
+  ui.over.classList.remove('hidden');
+}
+
+function flash(opacity = 0.45) {
+  ui.flash.style.transition = 'none';
+  ui.flash.style.opacity = opacity;
+  requestAnimationFrame(() => {
+    ui.flash.style.transition = 'opacity .35s';
+    ui.flash.style.opacity = 0;
+  });
+}
+
+function crash() {
+  if (G.state !== 'playing' || testInvincible) return;
+  if (G.ride > 0) endRide();
+  G.state = 'crashed';
+  G.crashTimer = race.on && race.mode === 'timed' ? 2.4 : 0.9; // timed race: lose a few seconds, then run on
+  G.shake = 0.6;
+  flash(0.55);
+  beep(160, 0.45, 'sawtooth', 0.07, 0.35);
+}
+
+function stumble() {
+  if (testInvincible) return;
+  const perroChasing = characterId !== 'Perro' && !race.on && chaser.chasing(chaseClock);
+  if (G.stumbleTimer > 0) {
+    // second bump: if Perro is on your heels he catches you
+    if (perroChasing) caught(); else crash();
+    return;
+  }
+  G.stumbleTimer = 3.5;
+  G.shake = 0.35;
+  flash(0.3);
+  beep(220, 0.2, 'triangle', 0.06, 0.6);
+  // Perro closes in if he's already chasing, or comes running up from behind
+  if (characterId !== 'Perro' && !race.on) {
+    if (perroChasing) chaser.closeIn(chaseClock);
+    else if (!chaser.active) chaser.start(chaseClock, { behind: { x: G.px, z: G.pz }, chase: 3.6, side: G.px >= 0 ? 1 : -1 });
+  }
+}
+function caught() {
+  if (G.state !== 'playing') return;
+  G.state = 'crashed';
+  G.caught = true;
+  G.crashTimer = 1.5;
+  G.shake = 0.5;
+  flash(0.4);
+  chaser.catchRunner(chaseClock, G.px, G.pz);
+  beep(180, 0.35, 'sawtooth', 0.06, 0.5);
+}
+
+// =====================================================================
+// Spawning
+// =====================================================================
+// Candy type is chosen per ~12 m stretch so a row never mixes sweets and canes.
+const hash01 = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+function addCoin(x, y, z) {
+  const kind = COIN_KIND[holidayPick(-z, hash01(Math.floor(-z / 12)))];
+  const slots = coinSlots[kind];
+  if (slots.length >= COIN_CAP) return;
+  const c = { x, y, z, kind, idx: -1, taken: false, lane: Math.round(x / LANE_W) + 1, spin: Math.random() * 6 };
+  coins.push(c);
+  showCoin(c);
+}
+function showCoin(c) {
+  const slots = coinSlots[c.kind];
+  c.idx = slots.length;
+  slots.push(c);
+  coinBatches[c.kind].count = slots.length;
+  setCoinMatrix(c, 0);
+  coinBatches[c.kind].instanceMatrix.needsUpdate = true;
+}
+function setCoinMatrix(c, t) {
+  _cq.setFromEuler(_ce.set(0, c.spin + t * 3, c.kind === 'cane' ? 0.2 : 0));
+  _cm.compose(_cp.set(c.x, c.y, c.z), _cq, _cs);
+  coinBatches[c.kind].setMatrixAt(c.idx, _cm);
+}
+function hideCoin(c) {
+  if (c.idx < 0) return;
+  const slots = coinSlots[c.kind], last = slots.pop();
+  if (last !== c) { last.idx = c.idx; slots[c.idx] = last; setCoinMatrix(last, 0); }
+  c.idx = -1;
+  coinBatches[c.kind].count = slots.length;
+  coinBatches[c.kind].instanceMatrix.needsUpdate = true;
+}
+function freeCoin(c) {
+  hideCoin(c);
+}
+
+function movingTrainAllowed(lane, z) {
+  // A train driving toward the player must not sweep through anything already placed
+  // in its lane, and nothing hard may be ahead in any lane (keeps every row escapable).
+  return !obstacles.some((o) => (o.lane === lane && o.zMax > z - 1) || (o.hard && o.zMin > z));
+}
+
+function spawnObstacle(type, lane, z) {
+  const x = laneX(lane);
+  const theme = themeAt(z);
+  let o;
+  if (type === 'low') {
+    o = { type, lane, x, w: 2.0, y0: 0, y1: 1.0, zMin: z - 0.15, zMax: z + 0.15, hard: false, mesh: makeBarrier('low', theme) };
+    o.mesh.position.set(x, 0, z);
+  } else if (type === 'high') {
+    o = { type, lane, x, w: 2.0, y0: 1.35, y1: 2.75, zMin: z - 0.1, zMax: z + 0.1, hard: false, mesh: makeBarrier('high', theme) };
+    o.mesh.position.set(x, 0, z);
+  } else {
+    const L = Math.round(rand(14, 26) / 2) * 2; // even lengths share cached geometry
+    const ramp = type === 'ramp';
+    const moving = type === 'moving';
+    const front = ramp ? z - RAMP_LEN : z;
+    o = {
+      type, lane, x, w: TRAIN_W, y0: 0, y1: TRAIN_H - TOP_SNAP,
+      zMin: front - L, zMax: front, walkTop: TRAIN_H, ramp, train: true,
+      vz: moving ? CONFIG.movingTrainSpeed : 0, hard: !ramp,
+      mesh: makeTrain(L, ramp, moving, theme),
+    };
+    o.mesh.position.set(x, 0, front);
+    if (moving) {
+      // clear coins this train would drive through
+      for (const c of coins) {
+        if (c.lane === lane && c.z > z - 1 && !c.taken) {
+          c.taken = true;
+          hideCoin(c);
+        }
+      }
+    }
+  }
+  o.theme = theme;
+  o.passed = false;
+  o.prevZMax = o.zMax;
+  o.poolKind = o.train ? 'train' : o.mesh.userData.kind;
+  obstacles.push(o);
+  if (courseLog.length < 400) courseLog.push([type, lane, Math.round(z)]);
+  G.laneEnd[lane] = Math.min(G.laneEnd[lane], o.zMin);
+  return o;
+}
+
+function spawnRow(z) {
+  const dist = -z;
+  const diff = Math.min(1, dist / 1800);
+  const free = [0, 1, 2].map((l) => z <= G.laneEnd[l] - 5);
+  const lanes = shuffle([0, 1, 2].filter((l) => free[l]));
+  if (!lanes.length) return;
+
+  let hardCount = free.filter((f) => !f).length; // lanes still occupied by long trains
+  const middleBusy = !free[1];
+  const r = rng();
+  const wanted = r < 0.38 - 0.12 * diff ? 1 : r < 0.85 ? 2 : 3;
+
+  const placed = [];
+  for (const lane of lanes.slice(0, wanted)) {
+    const canHard = !middleBusy && hardCount < 2;
+    const nearHouse = trainBlocksHouse(lane, dist); // keep the family house in view
+    const type = weighted({
+      low: 0.26,
+      high: 0.24,
+      ramp: nearHouse ? 0 : 0.2,
+      train: canHard && !nearHouse ? 0.2 + 0.1 * diff : 0,
+      moving: canHard && !nearHouse && !trainBlocksHouse(lane, dist - 120) && dist > 250 && movingTrainAllowed(lane, z) ? 0.05 + 0.12 * diff : 0,
+    });
+    if (type === 'train' || type === 'moving') hardCount++;
+    placed.push(spawnObstacle(type, lane, z));
+  }
+  placeCoins(z, placed, free);
+  // now and then a skateboard floats over a free lane (not right in front of a train)
+  if (dist - lastPickupD > RIDE.every && dist > 150 && rng() < 0.3) {
+    const used = new Set(placed.map((o) => o.lane));
+    const lane = [0, 1, 2].find((l) => free[l] && !used.has(l) && !obstacles.some((o) => o.lane === l && o.zMax > z - 30 && o.zMin < z + 4));
+    if (lane !== undefined) { pickups.spawn(laneX(lane), z); lastPickupD = dist; }
+  }
+}
+
+function placeCoins(z, placed, free) {
+  if (rng() < 0.2) return;
+  const options = [];
+  for (let l = 0; l < 3; l++) {
+    const o = placed.find((p) => p.lane === l);
+    if (!o) {
+      if (free[l]) options.push({ l, kind: 'line' });
+    } else if (o.type === 'low') options.push({ l, kind: 'arc', o });
+    else if (o.type === 'high') options.push({ l, kind: 'under', o });
+    else if (o.type === 'ramp') options.push({ l, kind: 'ramp', o }, { l, kind: 'ramp', o });
+  }
+  if (!options.length) return;
+  const { l, kind, o } = pick(options);
+  const x = laneX(l);
+  if (kind === 'line') {
+    for (let i = 0; i < 7; i++) addCoin(x, 1.0, z + 3 - i * 2.2);
+  } else if (kind === 'arc') {
+    for (let i = 0; i < 7; i++) {
+      const dz = (i - 3) * 1.6;
+      addCoin(x, 1.0 + 1.3 * (1 - (dz / 4.8) ** 2), z + dz);
+    }
+  } else if (kind === 'under') {
+    for (let i = 0; i < 5; i++) addCoin(x, 0.55, z + 4 - i * 2);
+  } else if (kind === 'ramp') {
+    for (const u of [5.6, 4, 2.4, 0.8]) addCoin(x, TRAIN_H * (1 - u / RAMP_LEN) + 1, o.zMax + u);
+    for (let zz = o.zMax - 1.5; zz > o.zMin + 1; zz -= 2.4) addCoin(x, TRAIN_H + 1, zz);
+  }
+}
+
+// The stretch around the family house at the end of each holiday stays clear.
+function inHouseZone(d) {
+  const off = ((d % HOLIDAY.length) + HOLIDAY.length) % HOLIDAY.length;
+  return off > HOLIDAY.houseAt - 105 || off < HOLIDAY.houseAt + 52 - HOLIDAY.length; // ramps reach ~7 m toward you // long trains reach back ~35 m
+}
+function spawnAhead() {
+  while (G.nextRowZ > G.pz - SPAWN_AHEAD) {
+    if (!inHouseZone(-G.nextRowZ)) spawnRow(G.nextRowZ);
+    // in a race the gap comes from distance (not the runner's current speed), so a runner who
+    // stumbled still meets exactly the same course
+    const sp = G.raceSeed != null ? Math.min(CONFIG.maxSpeed, Math.sqrt(CONFIG.startSpeed ** 2 + 2 * CONFIG.acceleration * Math.max(0, -G.nextRowZ - (G.startD || 0)))) : G.speed;
+    G.nextRowZ -= rand(17, 25) + sp * 0.35;
+  }
+}
+
+// =====================================================================
+// Physics helpers
+// =====================================================================
+function groundAt(px, pz, py) {
+  let g = 0;
+  for (const o of obstacles) {
+    if (!o.train || Math.abs(px - o.x) > o.w / 2) continue;
+    if (pz <= o.zMax + 0.2 && pz >= o.zMin - 0.2 && py >= o.walkTop - TOP_SNAP) g = Math.max(g, o.walkTop);
+    if (o.ramp) {
+      const u = pz - o.zMax;
+      if (u >= 0 && u <= RAMP_LEN) {
+        const h = o.walkTop * (1 - u / RAMP_LEN);
+        if (py >= h - 0.7) g = Math.max(g, h);
+      }
+    }
+  }
+  return g;
+}
+
+function overlaps(o, px, py, pz, h) {
+  return (
+    px + PLAYER_HALF_W > o.x - o.w / 2 &&
+    px - PLAYER_HALF_W < o.x + o.w / 2 &&
+    py + h > o.y0 &&
+    py < o.y1 &&
+    pz + PLAYER_HALF_D > o.zMin &&
+    pz - PLAYER_HALF_D < o.zMax
+  );
+}
+
+// =====================================================================
+// Input
+// =====================================================================
+function move(dir) {
+  if (G.state !== 'playing') return;
+  const nl = clamp(G.lane + dir, 0, 2);
+  if (nl === G.lane) return;
+  G.prevLane = G.lane;
+  G.lane = nl;
+  missions.event('lane');
+  beep(380, 0.05, 'triangle', 0.03);
+}
+function jump() {
+  if (G.state !== 'playing' || !G.grounded) return;
+  G.vy = CONFIG.jumpVelocity;
+  G.grounded = false;
+  G.rollTimer = 0;
+  missions.event('jump');
+  beep(440, 0.12, 'square', 0.035, 1.8);
+}
+function roll() {
+  if (G.state !== 'playing') return;
+  if (!G.grounded) G.vy = -28; // fast drop, roll on landing
+  // Already sliding: extend the hold instead of restarting the drop-in.
+  if (G.rollTimer > 0 && glb?.current === glb.actions.roll) glb.current.time = Math.min(glb.current.time, 0.12);
+  if (G.rollTimer <= 0) missions.event('roll');
+  G.rollTimer = CONFIG.rollDuration;
+  G.landTimer = 0;
+  beep(300, 0.12, 'triangle', 0.04, 0.5);
+}
+
+window.addEventListener('keydown', (e) => {
+  const k = e.code;
+  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(k)) e.preventDefault();
+  if (missionsOpen) { if (k === 'Escape' || k === 'Enter') closeMissions(); return; }
+  if (k === 'KeyP' || k === 'Escape') { G.state === 'paused' ? resumeGame() : pauseGame(); return; }
+  if (G.state === 'paused') { if (k === 'Enter' || k === 'Space') resumeGame(); return; }
+  if (G.state === 'menu' && (k === 'ArrowLeft' || k === 'ArrowRight' || k === 'KeyA' || k === 'KeyD')) {
+    // pick a runner with the arrow keys on the start screen
+    const ids = Object.keys(CONFIG.characters), i = ids.indexOf(characterId);
+    const next = ids[(i + (k === 'ArrowRight' || k === 'KeyD' ? 1 : ids.length - 1)) % ids.length];
+    if (modelStatus !== 'loading') loadCharacter(next);
+    return;
+  }
+  if (G.state === 'menu' || (G.state === 'over' && performance.now() - G.overAt > 400)) {
+    if (k === 'Enter' || k === 'Space') startGame();
+    return;
+  }
+  if (k === 'ArrowLeft' || k === 'KeyA') move(-1);
+  else if (k === 'ArrowRight' || k === 'KeyD') move(1);
+  else if (k === 'ArrowUp' || k === 'KeyW' || k === 'Space') jump();
+  else if (k === 'ArrowDown' || k === 'KeyS') roll();
+});
+
+let gesture = null;
+window.addEventListener('pointerdown', (e) => {
+  ensureAudio();
+  gesture = { x: e.clientX, y: e.clientY };
+});
+window.addEventListener('pointermove', (e) => {
+  if (!gesture || G.state !== 'playing') return;
+  const dx = e.clientX - gesture.x;
+  const dy = e.clientY - gesture.y;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 30) return;
+  gesture = null; // fire once per swipe, as soon as it is long enough
+  if (Math.abs(dx) > Math.abs(dy)) move(Math.sign(dx));
+  else if (dy < 0) jump();
+  else roll();
+});
+window.addEventListener('pointerup', () => (gesture = null));
+window.addEventListener('pointercancel', () => (gesture = null));
+
+// pause: button (tap/click), P or Esc, and automatically when the app goes to the background
+for (const ev of ['pointerdown', 'touchstart']) ui.pauseBtn.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+ui.pauseBtn.addEventListener('click', (e) => { e.stopPropagation(); G.state === 'paused' ? resumeGame() : pauseGame(); });
+document.getElementById('resume-btn').addEventListener('click', (e) => { e.stopPropagation(); resumeGame(); });
+document.getElementById('quit-btn').addEventListener('click', (e) => { e.stopPropagation(); quitToMenu(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
+
+ui.menu.addEventListener('click', (e) => { if (e.target.closest?.('.picker-wrap')) return; startGame(); });
+ui.over.addEventListener('click', () => {
+  if (performance.now() - G.overAt > 400) startGame();
+});
+
+// ---------------------------------------------------------------- missions UI
+const missions = new Missions();
+const missionsEl = document.getElementById('missions');
+const toastEl = document.getElementById('toast');
+let missionsOpen = false;
+const updateStars = () => { document.getElementById('menu-stars').textContent = missions.stars; };
+updateStars();
+missions.onComplete((m) => {
+  toast(toastEl, m);
+  updateStars();
+  beep(880, 0.1, 'triangle', 0.05, 1.5); setTimeout(() => beep(1175, 0.16, 'triangle', 0.05, 1.2), 110);
+});
+function openMissions(e) {
+  e?.stopPropagation();
+  missionsOpen = true;
+  renderMissions(missionsEl, missions, holiday.f < 0.5 ? holiday.cur : holiday.next);
+  missionsEl.classList.remove('hidden');
+}
+function closeMissions(e) {
+  e?.stopPropagation();
+  missionsEl.classList.add('hidden');
+  updateStars();
+  setTimeout(() => { missionsOpen = false; }, 50);
+}
+for (const id of ['missions-btn', 'over-missions-btn']) {
+  const b = document.getElementById(id);
+  b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  b.addEventListener('click', openMissions);
+}
+document.getElementById('missions-close').addEventListener('click', closeMissions);
+
+// ---------------------------------------------------------------- shared high scores
+const scoresEl = document.getElementById('scores'), scList = document.getElementById('sc-list'), scStatus = document.getElementById('sc-status');
+const overBoard = document.getElementById('over-board'), nameDlg = document.getElementById('name-dialog');
+const HOLIDAY_NAME = Object.fromEntries(HOLIDAYS.map((h) => [h.id, h.name]));
+let scoresTab = 'all';
+const portraitURL = (id) => document.querySelector(`.pick[data-character="${id}"] img`)?.src || '';
+const escHTML = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function scoreRows(rows, { compact = false } = {}) {
+  const me = Scores.myUid(), mine = Players.current()?.pid;
+  return rows.map((r, i) => `<div class="sc-row${i === 0 ? ' first' : ''}${r.uid === me && (!r.pid || r.pid === mine) ? ' me' : ''}">
+    <div class="sc-rank">${i === 0 ? '&#128081;' : i + 1}</div><img src="${portraitURL(r.character)}" alt="">
+    <div class="sc-name">${escHTML(r.name)}${compact ? '' : `<small>${escHTML(r.character)} · reached ${escHTML(r.holiday)}</small>`}</div>
+    <div class="sc-score">${r.score}</div></div>`).join('');
+}
+async function loadScores(tab) {
+  scoresTab = tab;
+  scoresEl.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  if (!Scores.enabled()) { scList.innerHTML = ''; scStatus.textContent = 'The high-score board is coming soon!'; return; }
+  scStatus.textContent = 'Loading…';
+  try {
+    const rows = await Scores.top(tab, 10);
+    if (scoresTab !== tab) return;
+    scList.innerHTML = scoreRows(rows);
+    scStatus.textContent = rows.length ? '' : (tab === 'week' ? 'No scores yet this week. Be the first!' : 'No scores yet. Be the first!');
+  } catch { scList.innerHTML = ''; scStatus.textContent = 'Can’t reach the high-score board right now.'; }
+}
+function openScores(e) {
+  e?.stopPropagation();
+  missionsOpen = true; // keeps Enter / taps from starting a run underneath
+  scoresEl.classList.remove('hidden');
+  loadScores(scoresTab);
+}
+function closeScores(e) { e?.stopPropagation(); scoresEl.classList.add('hidden'); setTimeout(() => { missionsOpen = false; }, 50); }
+for (const id of ['scores-btn', 'over-scores-btn']) {
+  const b = document.getElementById(id);
+  b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  b.addEventListener('click', openScores);
+}
+document.getElementById('scores-close').addEventListener('click', closeScores);
+scoresEl.addEventListener('click', (e) => { e.stopPropagation(); const t = e.target.closest('.tab'); if (t) loadScores(t.dataset.tab); });
+
+// nickname: pick a suggested name or type one (filtered); asked once, after the first score
+function askName() {
+  return new Promise((resolve) => {
+    const chips = document.getElementById('name-chips'), input = document.getElementById('name-input'), why = document.getElementById('name-why');
+    chips.innerHTML = Scores.suggestNames(4).map((n) => `<button>${escHTML(n)}</button>`).join('');
+    input.value = ''; why.textContent = '';
+    chips.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; chips.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); input.value = b.textContent; why.textContent = ''; };
+    const done = (name) => { nameDlg.classList.add('hidden'); setTimeout(() => { missionsOpen = false; }, 50); resolve(name); };
+    document.getElementById('name-save').onclick = (e) => {
+      e.stopPropagation();
+      const c = Scores.cleanName(input.value);
+      if (!c.ok) { why.textContent = c.why; return; }
+      Players.choose(c.name); renderWhoChip(); done(c.name);
+    };
+    document.getElementById('name-skip').onclick = (e) => { e.stopPropagation(); done(''); };
+    nameDlg.onclick = (e) => e.stopPropagation();
+    missionsOpen = true;
+    nameDlg.classList.remove('hidden');
+  });
+}
+async function postRun() {
+  overBoard.innerHTML = '';
+  if (!Scores.enabled() || G.testRun || G.score <= 0) return;
+  const rec = { score: G.score, coins: G.coins, character: characterId, holiday: runHoliday(), secs: G.runSecs || 0 };
+  let name = Players.current()?.name;
+  if (!name) name = await askName();
+  if (!name) return;
+  overBoard.textContent = 'Posting your score…';
+  const ok = await Scores.submit({ ...rec, name });
+  try {
+    const rows = await Scores.top('week', 10);
+    const me = Scores.myUid(), pid = Scores.pidOf(name), i = rows.findIndex((r) => r.uid === me && r.pid === pid);
+    overBoard.innerHTML = (i >= 0 ? `<div style="margin-bottom:6px">You're <b>#${i + 1}</b> this week!</div>` : `<div style="margin-bottom:6px">This week's top 3</div>`) + scoreRows(rows.slice(0, 3), { compact: true });
+  } catch { overBoard.textContent = ok ? '' : 'Score saved. It will post when you’re back online.'; }
+}
+Scores.retryPending();
+
+// ---------------------------------------------------------------- share a run
+const GAME_URL = 'https://blueniles.github.io/Christmas-Runner/';
+const runHoliday = () => HOLIDAY_NAME[holiday.f < 0.5 ? holiday.cur : holiday.next] || 'Halloween';
+function loadImg(src) { return new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; }); }
+async function scoreCard({ name, score, runner, reached }) {
+  const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#4b2a8a'); bg.addColorStop(0.55, '#231552'); bg.addColorStop(1, '#0f0b26');
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 70; i++) { g.fillStyle = `rgba(255,255,255,${0.15 + (i % 5) * 0.08})`; g.beginPath(); g.arc((i * 397) % W, (i * 211) % (H * 0.6), 2 + (i % 3), 0, 7); g.fill(); }
+  g.textAlign = 'center';
+  const title = (txt, y, size) => { g.font = `italic 900 ${size}px system-ui, sans-serif`; g.fillStyle = '#e2541b'; g.fillText(txt, W / 2, y + size * 0.08); g.fillStyle = '#ffd23f'; g.fillText(txt, W / 2, y); };
+  title('HOLIDAY', 170, 120); title('RUSH', 290, 120);
+  const img = await loadImg(portraitURL(runner));
+  const cx = W / 2, cy = 560, r = 190;
+  g.save(); g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fillStyle = '#ffffff22'; g.fill(); g.clip();
+  if (img) { const s = Math.max((2 * r) / img.width, (2 * r) / img.height); g.drawImage(img, cx - img.width * s / 2, cy - img.height * s / 2, img.width * s, img.height * s); }
+  g.restore(); g.lineWidth = 10; g.strokeStyle = '#ffd23f'; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.stroke();
+  g.fillStyle = '#fff'; g.font = '800 64px system-ui, sans-serif'; g.fillText(name || CONFIG.characters[runner]?.name || 'Me', W / 2, 840);
+  g.font = '900 170px system-ui, sans-serif'; g.fillStyle = '#ffd23f'; g.fillText(score.toLocaleString(), W / 2, 1010);
+  g.font = '700 48px system-ui, sans-serif'; g.fillStyle = '#ffffffcc'; g.fillText(`metres as ${CONFIG.characters[runner]?.name || runner} \u00b7 reached ${reached}`, W / 2, 1080);
+  g.fillStyle = '#ffffff18'; g.fillRect(0, H - 170, W, 170);
+  g.font = '800 52px system-ui, sans-serif'; g.fillStyle = '#fff'; g.fillText('Can you beat me?', W / 2, H - 98);
+  g.font = '600 34px system-ui, sans-serif'; g.fillStyle = '#ffffffaa'; g.fillText(GAME_URL.replace('https://', ''), W / 2, H - 44);
+  return new Promise((res) => c.toBlob(res, 'image/png'));
+}
+async function shareRun(e) {
+  e?.stopPropagation();
+  const p = Players.current(), reached = runHoliday();
+  const who = p?.name ? `${p.name} ran` : 'I ran';
+  const text = `${who} ${G.score.toLocaleString()} m as ${CONFIG.characters[characterId].name} and reached ${reached} in Holiday Rush! Can you beat it?`;
+  try {
+    const blob = await scoreCard({ name: p?.name, score: G.score, runner: characterId, reached });
+    const file = blob && new File([blob], 'holiday-rush-score.png', { type: 'image/png' });
+    if (file && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], text: `${text} ${GAME_URL}` }); return; }
+    if (navigator.share) { await navigator.share({ text, url: GAME_URL }); return; }
+    await navigator.clipboard.writeText(`${text} ${GAME_URL}`);
+    toast(toastEl, { text: 'Copied! Paste it anywhere to share.' });
+  } catch (err) {
+    if (err?.name !== 'AbortError') toast(toastEl, { text: 'Sharing didn\u2019t work here. Try the link: ' + GAME_URL.replace('https://', '') });
+  }
+}
+{ const b = document.getElementById('share-btn'); b.addEventListener('pointerdown', (e) => e.stopPropagation()); b.addEventListener('click', shareRun); }
+
+// ---------------------------------------------------------------- play together (party rooms and races)
+const partyEl = document.getElementById('party'), ptJoin = document.getElementById('pt-join'), ptLobby = document.getElementById('pt-lobby');
+const raceHud = document.getElementById('race-hud'), raceCount = document.getElementById('race-count'), raceRes = document.getElementById('race-res');
+const race = { on: false, started: false, ended: false, out: false, mode: 'timed', secs: 180, startAt: 0, raceNo: 0, won: false };
+const party = new PartyClient({ onRoom: onRoomChange, onStatus: (st) => { document.getElementById('pt-status').textContent = st === 'live' ? '' : st === 'offline' ? 'Not connected. Check the internet.' : 'Reconnecting…'; } });
+const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 > 10 && n % 100 < 14) ? 0 : n % 10] || 'th');
+const ROOM_KEY = 'holidayRushRoom';
+
+function showPartyView(inRoom) {
+  ptJoin.classList.toggle('hidden', inRoom); ptLobby.classList.toggle('hidden', !inRoom);
+  document.getElementById('pt-leave').textContent = inRoom ? 'Leave the room' : 'Back';
+}
+function openParty(e, code) {
+  e?.stopPropagation?.();
+  if (!Players.current()) { whoAfter = () => openParty(null, code); openWho(); return; }
+  if (!Scores.enabled()) { toast(toastEl, { text: 'Play Together needs the internet.' }); return; }
+  missionsOpen = true;
+  partyEl.classList.remove('hidden');
+  showPartyView(!!party.code);
+  if (party.code) renderLobby(); else { document.getElementById('pt-why').textContent = ''; if (code) { document.getElementById('pt-code').value = code; joinRoom(code); } }
+}
+function closeParty(e) { e?.stopPropagation(); partyEl.classList.add('hidden'); setTimeout(() => { missionsOpen = false; }, 50); }
+async function joinRoom(code) {
+  const why = document.getElementById('pt-why'), p = Players.current();
+  why.textContent = 'Joining…';
+  try {
+    const c = await party.join(code, { name: p.name, pid: p.pid, runner: characterId });
+    try { localStorage.setItem(ROOM_KEY, JSON.stringify({ code: c, at: Date.now() })); } catch { /* private mode */ }
+    why.textContent = ''; showPartyView(true); renderLobby();
+  } catch (err) { why.textContent = err.message || 'Could not join. Check the code and the internet.'; }
+}
+async function leaveRoom() {
+  await party.leave();
+  try { localStorage.removeItem(ROOM_KEY); } catch { /* private mode */ }
+  race.on = false; raceSetup.seed = null;
+  showPartyView(false);
+}
+function renderLobby() {
+  const room = party.room || {}, meta = room.meta || {};
+  document.getElementById('pt-room').textContent = party.code || '----';
+  const players = Object.entries(room.players || {});
+  document.getElementById('pt-players').innerHTML = players.map(([uid, p]) =>
+    `<div class="pt-player${uid === party.uid ? ' me' : ''}"><img src="${portraitURL(p.runner)}" alt="">${escHTML(p.name)}</div>`).join('') || '<p class="subtitle pt-small">Waiting for players…</p>';
+  const running = (meta.state === 'countdown') && party.serverNow() < meta.startAt + (meta.secs || 180) * 1000;
+  ptLobby.querySelector('.pt-start').style.display = running ? 'none' : '';
+  if (running) document.getElementById('pt-status').textContent = 'A race is running. You can join the next one!';
+  const board = Object.values(room.board || {}).sort((a, b) => b.best - a.best).slice(0, 8);
+  document.getElementById('pt-board-h').style.display = board.length ? '' : 'none';
+  document.getElementById('pt-board').innerHTML = board.map((r, i) => `<div class="sc-row${i === 0 ? ' first' : ''}"><div class="sc-rank">${i === 0 ? '&#128081;' : i + 1}</div><img src="${portraitURL(r.runner)}" alt=""><div class="sc-name">${escHTML(r.name)}<small>${r.wins ? r.wins + ' win' + (r.wins > 1 ? 's' : '') + ' · ' : ''}${r.races} race${r.races > 1 ? 's' : ''}</small></div><div class="sc-score">${r.best}</div></div>`).join('');
+}
+function onRoomChange(room) {
+  const meta = room?.meta;
+  if (!meta) return;
+  if (!partyEl.classList.contains('hidden')) renderLobby();
+  // a new race: everyone in the room counts down together (unless it has already started)
+  if (meta.state === 'countdown' && meta.raceNo !== race.raceNo && party.serverNow() < meta.startAt - 500 && !race.on && G.state === 'menu') beginCountdown(meta);
+  if (race.on && race.ended) renderResults();
+}
+function beginCountdown(meta) {
+  Object.assign(race, { on: true, started: false, ended: false, out: false, won: false, mode: meta.mode || 'timed', secs: meta.secs || 180, startAt: meta.startAt, raceNo: meta.raceNo });
+  raceSetup.seed = meta.seed;
+  closeParty(); closeWho();
+  ui.menu.classList.add('hidden');
+  document.getElementById('race-count-mode').textContent = MODES[race.mode]?.label || '';
+  raceCount.classList.remove('hidden');
+  resetGame(); // build the race course behind the countdown
+  ensureAudio();
+  ghosts.preload(Object.entries(party.players).filter(([uid]) => uid !== party.uid).map(([, p]) => p.runner));
+}
+function raceTick() {
+  const now = party.serverNow();
+  if (!race.started) {
+    const left = race.startAt - now, n = Math.ceil(left / 1000);
+    const el = document.getElementById('race-count-n'), txt = n > 0 ? String(Math.min(n, 5)) : 'GO!';
+    if (el.textContent !== txt) { el.textContent = txt; beep(n > 0 ? 520 : 880, 0.12, 'square', 0.05, n > 0 ? 1 : 1.5); }
+    if (left <= 0 && modelStatus !== 'loading') {
+      race.started = true;
+      setTimeout(() => raceCount.classList.add('hidden'), 600);
+      startGame();
+      ui.pauseBtn.classList.add('hidden');
+      raceHud.classList.remove('hidden');
+    }
+    return;
+  }
+  if (race.ended) return;
+  const alive = G.state === 'playing' || G.state === 'house' || (G.state === 'crashed' && race.mode === 'timed');
+  const d = Math.max(0, -G.pz - (G.startD || 0));
+  party.live(now / 1000, { d: Math.round(d * 10) / 10, lane: G.lane, y: Math.round(G.py * 100) / 100, s: G.rollTimer > 0 ? 1 : 0, a: alive });
+  ghostsUpdate(now);
+  const list = standings(party.room, race.raceNo, race.mode), me = list.findIndex((x) => x.uid === party.uid);
+  if (race.mode === 'timed') {
+    const left = Math.max(0, race.startAt + race.secs * 1000 - now) / 1000;
+    document.getElementById('race-clock').textContent = `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
+    if (left <= 0) raceTimeUp();
+  } else {
+    const running = list.filter((x) => !x.out).length;
+    document.getElementById('race-clock').textContent = `${running} running`;
+  }
+  document.getElementById('race-pos').textContent = me >= 0 && list.length > 1 ? `${ordinal(me + 1)} of ${list.length}` : '';
+}
+function raceRespawn() {
+  G.state = 'playing';
+  runner.root.rotation.x = 0;
+  G.safe = 2.0; G.stumbleTimer = 0; G.shake = 0;
+  playGlbAction('run');
+  toast(toastEl, { text: 'Ouch! Keep running!' });
+}
+async function raceTimeUp() {
+  race.ended = true;
+  G.state = 'over';
+  raceHud.classList.add('hidden');
+  showResults();
+  race.finishP = party.finish({ d: Math.max(0, -G.pz - (G.startD || 0)), alive: true }).catch(() => {});
+  await race.finishP;
+  setTimeout(() => party.markDone(), 1500);
+}
+async function raceOut() {
+  race.ended = true; race.out = true;
+  G.state = 'over';
+  raceHud.classList.add('hidden');
+  showResults();
+  race.finishP = party.finish({ d: Math.max(0, -G.pz - (G.startD || 0)), alive: false, outAt: party.serverNow() }).catch(() => {});
+  await race.finishP;
+}
+function showResults() { ghostsClear(); raceRes.classList.remove('hidden'); renderResults(); }
+function renderResults() {
+  const room = party.room, list = standings(room, race.raceNo, race.mode);
+  const now = party.serverNow();
+  // a runner whose phone stopped sending for 15 s counts as finished
+  const stale = (x) => !x.done && (now - ((room?.live?.[x.uid]?.t) || 0) > 15000);
+  const finished = list.every((x) => x.done || stale(x));
+  const over = finished || room?.meta?.state === 'done' && race.mode === 'timed';
+  if (race.mode === 'last' && finished && room?.meta?.state !== 'done') party.markDone();
+  const me = list.findIndex((x) => x.uid === party.uid);
+  const title = document.getElementById('rr-title'), sub = document.getElementById('rr-sub');
+  if (!over) { title.textContent = race.mode === 'last' ? "YOU'RE OUT!" : "TIME'S UP!"; sub.textContent = 'Waiting for the others to finish…'; }
+  else if (me === 0) { title.textContent = 'YOU WON!'; sub.textContent = list.length > 1 ? `You beat ${list.length - 1} other runner${list.length > 2 ? 's' : ''}!` : ''; if (!race.won) { race.won = true; (race.finishP || Promise.resolve()).then(() => party.addWin()); flash(0.3); beep(880, 0.15, 'triangle', 0.05, 1.5); setTimeout(() => beep(1320, 0.25, 'triangle', 0.05, 1.2), 150); } }
+  else { title.textContent = me > 0 ? `${ordinal(me + 1).toUpperCase()} PLACE` : 'RACE OVER'; sub.textContent = list[0] ? `${list[0].name} won!` : ''; }
+  document.getElementById('rr-list').innerHTML = list.map((r, i) => `<div class="sc-row${i === 0 && over ? ' first' : ''}${r.uid === party.uid ? ' me' : ''}"><div class="sc-rank">${i === 0 && over ? '&#128081;' : i + 1}</div><img src="${portraitURL(r.runner)}" alt=""><div class="sc-name${r.out && race.mode === 'last' ? ' sc-out' : ''}">${escHTML(r.name)}<small>${r.done ? (race.mode === 'last' && r.out ? 'out' : 'finished') : 'still running'}</small></div><div class="sc-score">${r.d}</div></div>`).join('');
+}
+document.getElementById('rr-back').addEventListener('click', (e) => {
+  e.stopPropagation();
+  raceRes.classList.add('hidden');
+  race.on = false; raceSetup.seed = null;
+  G.state = 'over'; quitToMenu();
+  openParty();
+});
+raceRes.addEventListener('click', (e) => e.stopPropagation());
+raceRes.addEventListener('pointerdown', (e) => e.stopPropagation());
+partyEl.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const b = e.target.closest('[data-mode]');
+  if (b && party.code) party.startRace(b.dataset.mode).catch(() => toast(toastEl, { text: 'Could not start the race. Check the internet.' }));
+});
+partyEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+document.getElementById('pt-join-btn').addEventListener('click', (e) => { e.stopPropagation(); joinRoom(document.getElementById('pt-code').value); });
+document.getElementById('pt-code').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') joinRoom(e.target.value); });
+document.getElementById('pt-make').addEventListener('click', async (e) => {
+  e.stopPropagation();
+  const why = document.getElementById('pt-why'); why.textContent = 'Making a room…';
+  try { const code = await PartyClient.create({ host: 'phone' }); await joinRoom(code); } catch (err) { why.textContent = err.message; }
+});
+document.getElementById('pt-leave').addEventListener('click', async (e) => { e.stopPropagation(); if (party.code) await leaveRoom(); else closeParty(); });
+document.getElementById('pt-runner').addEventListener('click', (e) => { e.stopPropagation(); closeParty(); toast(toastEl, { text: 'Pick your runner, then tap Play to go back to the room.' }); });
+onRunnerPicked = (id) => { if (party.code) party.setRunner(id); };
+{ const b = document.getElementById('party-btn'); b.addEventListener('pointerdown', (e) => e.stopPropagation()); b.addEventListener('click', openParty); }
+// Opening the game from the TV's QR code (…?room=ABCD) goes straight to that room.
+{
+  const q = new URLSearchParams(location.search).get('room');
+  let saved = null; try { saved = JSON.parse(localStorage.getItem(ROOM_KEY)); } catch { /* none */ }
+  const code = q || (saved && Date.now() - saved.at < 6 * 3600e3 ? saved.code : null);
+  if (code) setTimeout(() => openParty(null, code.toUpperCase()), 300);
+}
+// ghost runners: the other racers, see-through, on your track
+const ghosts = new Ghosts(scene, { characters: CONFIG.characters, defaultHeight: CONFIG.playerModelHeight, rotY: CONFIG.playerModelRotationY, laneX });
+function ghostsUpdate() {
+  const live = party.room?.live || {}, players = party.room?.players || {}, others = [];
+  for (const [uid, l] of Object.entries(live)) {
+    if (uid === party.uid || !l || l.r !== race.raceNo) continue;
+    others.push({ uid, name: players[uid]?.name || '?', runner: players[uid]?.runner || 'L', d: l.d || 0, lane: l.lane, y: l.y, a: l.a });
+  }
+  ghosts.update(others, Math.max(0, -G.pz - (G.startD || 0)), G.startD || 0);
+}
+function ghostsClear() { ghosts.clear(); }
+
+// ---------------------------------------------------------------- who's playing
+const whoEl = document.getElementById('who');
+function renderWhoChip() {
+  const p = Players.current();
+  document.getElementById('who-name').textContent = p ? p.name : "Who's playing?";
+  const face = document.getElementById('who-face');
+  face.style.backgroundImage = p?.family ? `url("${portraitURL(p.family)}")` : '';
+  face.textContent = p?.family ? '' : p ? p.name[0].toUpperCase() : '?';
+}
+function renderWho() {
+  const p = Players.current();
+  document.getElementById('who-family').innerHTML = Players.FAMILY.filter((id) => CONFIG.characters[id]).map((id) =>
+    `<button class="who-card${p?.family === id ? ' on' : ''}" data-family="${id}"><img src="${portraitURL(id)}" alt="">${escHTML(CONFIG.characters[id].name)}</button>`).join('');
+  const guests = Players.recent().filter((n) => !Players.FAMILY.some((f) => f.toLowerCase() === n.toLowerCase()));
+  document.getElementById('who-recent-h').style.display = guests.length ? '' : 'none';
+  document.getElementById('who-recent').innerHTML = guests.map((n) => `<button class="${p && !p.family && p.name === n ? 'on' : ''}" data-guest="${escHTML(n)}">${escHTML(n)}</button>`).join('');
+  document.getElementById('who-input').value = '';
+  document.getElementById('who-why').textContent = '';
+}
+function openWho(e) { e?.stopPropagation(); missionsOpen = true; renderWho(); whoEl.classList.remove('hidden'); }
+let whoAfter = null;
+function closeWho(e) {
+  e?.stopPropagation(); whoEl.classList.add('hidden'); renderWhoChip();
+  const next = whoAfter; whoAfter = null;
+  setTimeout(() => { missionsOpen = false; if (next && Players.current() && !e) next(); }, 60);
+}
+function pickFamily(id) {
+  Players.choose(CONFIG.characters[id].name, id);
+  if (characterId !== id) loadCharacter(id);
+  closeWho();
+}
+function pickGuest(name) { Players.choose(name, null); closeWho(); }
+whoEl.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const fam = e.target.closest('[data-family]'), g = e.target.closest('[data-guest]');
+  if (fam) pickFamily(fam.dataset.family);
+  else if (g) pickGuest(g.dataset.guest);
+});
+whoEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+document.getElementById('who-go').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const c = Players.guestName(document.getElementById('who-input').value);
+  if (!c.ok) { document.getElementById('who-why').textContent = c.why; return; }
+  pickGuest(c.name);
+});
+document.getElementById('who-input').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') document.getElementById('who-go').click(); });
+document.getElementById('who-close').addEventListener('click', closeWho);
+{ const b = document.getElementById('who-btn'); b.addEventListener('pointerdown', (e) => e.stopPropagation()); b.addEventListener('click', openWho); }
+renderWhoChip();
+
+// ---------------------------------------------------------------- outfits shop
+const outfitsEl = document.getElementById('outfits'), ofGrid = document.getElementById('of-grid');
+function renderOutfits() {
+  const runner = characterId, wearing = outfitState.wearing(runner);
+  outfitsEl.querySelector('.m-stars').textContent = missions.stars;
+  document.getElementById('outfit-for').textContent = 'For ' + CONFIG.characters[runner].name;
+  ofGrid.innerHTML = OUTFITS.map((o) => {
+    const owned = outfitState.owned(o.id), on = wearing === o.id;
+    const btn = on ? `<button class="off" data-act="off" data-id="${o.id}">Take off</button>`
+      : owned ? `<button data-act="wear" data-id="${o.id}">Wear</button>`
+      : `<button class="buy" data-act="buy" data-id="${o.id}" ${missions.stars < o.price ? 'disabled' : ''}>★ ${o.price}</button>`;
+    return `<div class="of-card${on ? ' on' : ''}"><div class="of-icon">${o.icon}</div><div class="of-name">${o.name}</div>${btn}</div>`;
+  }).join('');
+}
+function setOutfit(id) {
+  outfitState.wear(characterId, id);
+  const rec = characterCache.get(characterId);
+  if (rec) wearOutfit(rec, id);
+}
+ofGrid.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const o = OUTFITS.find((x) => x.id === b.dataset.id);
+  if (b.dataset.act === 'buy') {
+    if (!missions.spend(o.price)) return;
+    outfitState.buy(o.id); setOutfit(o.id); updateStars();
+    beep(880, 0.1, 'triangle', 0.05, 1.5); setTimeout(() => beep(1320, 0.14, 'triangle', 0.05, 1.2), 100);
+  } else if (b.dataset.act === 'wear') setOutfit(o.id);
+  else setOutfit(null);
+  renderOutfits();
+});
+function openOutfits(e) { e?.stopPropagation(); missionsOpen = true; renderOutfits(); outfitsEl.classList.remove('hidden'); }
+function closeOutfits(e) { e?.stopPropagation(); outfitsEl.classList.add('hidden'); updateStars(); setTimeout(() => { missionsOpen = false; }, 50); }
+{
+  const b = document.getElementById('outfits-btn');
+  b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  b.addEventListener('click', openOutfits);
+  document.getElementById('outfits-close').addEventListener('click', closeOutfits);
+  outfitsEl.addEventListener('click', (e) => e.stopPropagation());
+}
+missionsEl.addEventListener('click', (e) => e.stopPropagation());
+
+// =====================================================================
+// Update
+// =====================================================================
+const tmpLook = new THREE.Vector3();
+const _footV = new THREE.Vector3();
+
+function updatePlaying(dt) {
+  G.speed = Math.min(CONFIG.maxSpeed, G.speed + CONFIG.acceleration * dt);
+  G.runSecs = (G.runSecs || 0) + dt;
+  const prevPz = G.pz;
+  G.pz -= G.speed * dt * (G.ride > 0 ? RIDE.boost : 1);
+  if (G.ride > 0) { G.ride -= dt; ui.rideBar.style.width = Math.max(0, G.ride / G.rideMax * 100) + '%'; if (G.ride <= 0) endRide(); }
+  G.safe = Math.max(0, (G.safe || 0) - dt);
+  G.px += (laneX(G.lane) - G.px) * damp(16, dt);
+  G.rollTimer = Math.max(0, G.rollTimer - dt);
+  G.landTimer = Math.max(0, G.landTimer - dt);
+  G.stumbleTimer = Math.max(0, G.stumbleTimer - dt);
+
+  // moving trains
+  for (const o of obstacles) {
+    o.prevZMax = o.zMax;
+    if (o.vz) {
+      const d = o.vz * dt;
+      o.zMax += d;
+      o.zMin += d;
+      o.mesh.position.z += d;
+    }
+  }
+
+  // vertical physics
+  const g = groundAt(G.px, G.pz, G.py);
+  if (G.vy > 0 || G.py > g + 0.02) {
+    G.vy -= CONFIG.gravity * dt;
+    G.py += G.vy * dt;
+    if (G.py <= g) {
+      if (!G.grounded && G.vy < -6 && G.rollTimer <= 0) G.landTimer = 0.2;
+      if (!G.grounded && g > 2) {
+        const tr = obstacles.find((o) => o.train && Math.abs(G.px - o.x) < o.w / 2 && G.pz > o.zMin - 0.5 && G.pz < o.zMax + 0.5);
+        missions.event('roof', { holiday: tr?.theme });
+      }
+      G.py = g;
+      G.vy = 0;
+      G.grounded = true;
+    } else G.grounded = false;
+  } else {
+    G.py = g;
+    G.vy = 0;
+    G.grounded = true;
+  }
+
+  // collisions
+  const h = G.rollTimer > 0 ? ROLL_H : STAND_H;
+  for (let oi = obstacles.length - 1; oi >= 0; oi--) {
+    const o = obstacles[oi];
+    if (!overlaps(o, G.px, G.py, G.pz, h)) continue;
+    if (G.safe > 0) continue;
+    const wasInFront = prevPz - PLAYER_HALF_D >= o.prevZMax - 0.25;
+    if (G.ride > 0 && !testInvincible) {
+      // the board takes the hit and breaks instead of you
+      endRide(true);
+      if (!o.train) { release(o.poolKind, o.mesh); obstacles.splice(oi, 1); }
+      else if (!wasInFront) { const side = Math.sign(G.px - o.x) || 1; G.px = o.x + side * (o.w / 2 + PLAYER_HALF_W + 0.02); G.lane = G.prevLane; }
+      else G.safe = Math.max(G.safe, (G.pz - o.zMin) / Math.max(5, G.speed) + 0.3); // ghost through the rest of the train
+      continue;
+    }
+    if (o.train && !wasInFront) {
+      // side bump while changing lanes: bounce back
+      const side = Math.sign(G.px - o.x) || 1;
+      G.px = o.x + side * (o.w / 2 + PLAYER_HALF_W + 0.02);
+      G.lane = G.prevLane;
+      stumble();
+    } else {
+      crash();
+    }
+    if (G.state !== 'playing') return;
+  }
+
+  // coins
+  for (const c of coins) {
+    if (c.taken) continue;
+    if (Math.abs(c.x - G.px) < 0.85 && Math.abs(c.z - G.pz) < 0.9 && Math.abs(c.y - (G.py + h / 2)) < 1.15) {
+      c.taken = true;
+      hideCoin(c);
+      G.coins++;
+      missions.event('coin', { holiday: COIN_HOLIDAY[c.kind] });
+      beep(1320, 0.07, 'square', 0.025, 1.3);
+    }
+  }
+
+  // skateboard power-up
+  if (pickups.collect(G.px, G.py, G.pz)) startRide();
+
+  // barriers passed without crashing
+  for (const o of obstacles) {
+    if (o.passed || o.zMin < G.pz + PLAYER_HALF_D + 0.3) continue;
+    o.passed = true;
+    if (o.type === 'low') missions.event('clearLow', { holiday: o.theme });
+    else if (o.type === 'high') missions.event('clearHigh', { holiday: o.theme });
+  }
+  G.score = Math.max(0, Math.floor(-G.pz - (G.startD || 0)));
+  missions.event('distance', { value: G.score });
+  maybeStartHouseRun();
+  spawnAhead();
+  recycle();
+}
+
+// =====================================================================
+// House run: at the end of each holiday the runner slows down, runs into the
+// family house, and comes back out into the next holiday.
+// =====================================================================
+const HR = { ease: 0, look: new THREE.Vector3(), camOff: new THREE.Vector3(), phase: '', t: 0, slot: -1, side: 1, lane: 2, door: null, exit: null, inside: null, from: null, path: null, u: 0, keepSpeed: 0, nextName: '' };
+const bez = (a, b, c, u) => (1 - u) * (1 - u) * a + 2 * (1 - u) * u * b + u * u * c;
+function maybeStartHouseRun() {
+  if (!landmark.ready || HR.slot === landmark.slot) return;
+  const D = landmark.slotDistance();
+  const d = -G.pz;
+  if (d < D - 36 || d > D - 6) return;
+  const ex = landmark.doorExit();
+  if (!ex) return;
+  HR.slot = landmark.slot;
+  HR.side = landmark.side;
+  HR.lane = HR.side > 0 ? 2 : 0;
+  HR.exit = ex.position.clone();
+  HR.forward = ex.forward.clone();                       // from the door towards the track
+  HR.inside = HR.exit.clone().addScaledVector(HR.forward, -1.6);
+  HR.keepSpeed = G.speed;
+  HR.from = holidayAt(D - 50).cur;
+  HR.nextName = holidayAt(D + 30).name;
+  HR.nextColor = holidayAt(D + 30).color;
+  HR.phase = 'approach'; HR.t = 0;
+  G.state = 'house';
+  if (G.ride > 0) endRide();
+  G.yaw = 0;
+  G.lane = HR.lane; G.rollTimer = 0;
+  landmark.manual = true;
+  landmark.openDoor();
+  ui.pauseBtn.classList.add('hidden');
+  // clear the way: anything in the house lane nearby and every moving train
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    const o = obstacles[i];
+    if (o.vz || (o.lane === HR.lane && o.zMax > G.pz - 70 && o.zMin < G.pz + 2)) { release(o.poolKind, o.mesh); obstacles.splice(i, 1); }
+  }
+  beep(660, 0.12, 'triangle', 0.05, 1.2);
+}
+function updateHouseRun(dt) {
+  HR.t += dt;
+  G.runSecs = (G.runSecs || 0) + dt;
+  const doorZ = HR.exit.z;
+  // fall back to the ground if we were in the air or on a train
+  if (G.py > 0) { G.vy -= CONFIG.gravity * dt; G.py = Math.max(0, G.py + G.vy * dt); if (G.py === 0) G.vy = 0; }
+  G.grounded = G.py <= 0.001;
+  if (HR.phase === 'approach') {
+    // slow down and drift into the lane next to the house
+    G.speed += (7 - G.speed) * damp(1.8, dt);
+    G.pz -= G.speed * dt;
+    G.px += (laneX(HR.lane) - G.px) * damp(5, dt);
+    G.yaw = 0;
+    if (G.pz <= doorZ + 7) {
+      HR.phase = 'toDoor'; HR.u = 0;
+      HR.path = { x: [G.px, G.px, HR.exit.x], z: [G.pz, doorZ, doorZ] };
+      HR.len = Math.abs(G.pz - doorZ) + Math.abs(HR.exit.x - G.px);
+    }
+  } else if (HR.phase === 'toDoor' || HR.phase === 'out') {
+    G.speed = 8.5;
+    HR.u = Math.min(1, HR.u + (G.speed * dt) / HR.len);
+    const P = HR.path, x = bez(P.x[0], P.x[1], P.x[2], HR.u), z = bez(P.z[0], P.z[1], P.z[2], HR.u);
+    const dx = x - G.px, dz = z - G.pz;
+    if (dx * dx + dz * dz > 1e-6) G.yaw = Math.atan2(-dx, -dz);
+    G.px = x; G.pz = z;
+    if (HR.phase === 'toDoor' && HR.u >= 1) {
+      // step through the doorway
+      HR.phase = 'enter'; HR.t = 0;
+    } else if (HR.phase === 'out' && HR.u >= 1) endHouseRun();
+  } else if (HR.phase === 'enter') {
+    const k = Math.min(1, HR.t / 0.35);
+    G.px = HR.exit.x + (HR.inside.x - HR.exit.x) * k;
+    G.pz = HR.exit.z + (HR.inside.z - HR.exit.z) * k;
+    if (k >= 1) {
+      HR.phase = 'inside'; HR.t = 0;
+      runner.root.visible = false; contactShadow.visible = false;
+      landmark.closeDoor();
+      showHolidayCard(HR.nextName, HR.nextColor);
+      beep(523, 0.12, 'triangle', 0.05, 1); setTimeout(() => beep(659, 0.12, 'triangle', 0.05, 1), 130); setTimeout(() => beep(784, 0.2, 'triangle', 0.05, 1), 260);
+    }
+  } else if (HR.phase === 'inside') {
+    if (HR.t > 1.7) {
+      HR.phase = 'exitDoor'; HR.t = 0;
+      landmark.openDoor();
+    }
+  } else if (HR.phase === 'exitDoor') {
+    if (HR.t > 0.35) {
+      runner.root.visible = true; contactShadow.visible = true;
+      G.px = HR.exit.x; G.pz = HR.exit.z;
+      if (characterId !== 'Perro' && !race.on && chaser.start(chaseClock, { door: { inside: HR.inside.clone(), exit: HR.exit.clone() }, side: HR.side })) HR.chased = true;
+      const lx = laneX(HR.lane);
+      HR.phase = 'out'; HR.u = 0;
+      HR.path = { x: [G.px, lx, lx], z: [G.pz, doorZ, doorZ - 9] };
+      HR.len = Math.abs(G.px - lx) + 9;
+      flash(0.25);
+    }
+  }
+  G.score = Math.max(G.score, Math.floor(-G.pz - (G.startD || 0)));
+  recycle();
+}
+function endHouseRun() {
+  HR.phase = '';
+  HR.ease = 1;
+  G.state = 'playing';
+  G.yaw = 0;
+  G.lane = G.prevLane = HR.lane;
+  G.speed = Math.max(CONFIG.startSpeed, HR.keepSpeed * 0.85);
+  landmark.closeDoor();
+  landmark.manual = false;
+  ui.pauseBtn.classList.remove('hidden');
+  // nothing right in front of the runner as play resumes
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    const o = obstacles[i];
+    if (o.zMax > G.pz - 45 && o.zMin < G.pz + 2) { release(o.poolKind, o.mesh); obstacles.splice(i, 1); }
+  }
+  G.nextRowZ = Math.min(G.nextRowZ, G.pz - 45);
+  missions.event('house', { from: HR.from });
+  onHolidayReached?.(holidayAt(-G.pz + 30));
+  markReached(holidayAt(-G.pz + 30).n % HOLIDAYS.length);
+}
+let onHolidayReached = null;
+const woofEl = document.getElementById('woof');
+const _woofV = new THREE.Vector3();
+chaser.onBark = (pos) => {
+  loadBark(actx, globalThis.__runnerBarkURL || 'assets/sounds/perro-bark.mp3');
+  playBark(actx);
+  if (!woofEl) return;
+  _woofV.set(pos.x, pos.y + 0.95, pos.z).project(camera);
+  if (_woofV.z > 1 || Math.abs(_woofV.x) > 1.1 || Math.abs(_woofV.y) > 1.1) return;
+  woofEl.style.left = ((_woofV.x + 1) / 2 * innerWidth) + 'px';
+  woofEl.style.top = ((1 - _woofV.y) / 2 * innerHeight) + 'px';
+  woofEl.textContent = ['Woof!', 'Yip!', 'Arf!', 'Yip yip!'][Math.floor(Math.random() * 4)];
+  woofEl.classList.remove('show'); void woofEl.offsetWidth; woofEl.classList.add('show');
+};
+function showHolidayCard(name, color) {
+  if (!ui.card) return;
+  ui.card.querySelector('.hc-name').textContent = name;
+  ui.card.style.setProperty('--hc', color);
+  ui.card.classList.remove('show');
+  void ui.card.offsetWidth;
+  ui.card.classList.add('show');
+}
+
+function recycle() {
+  const camZ = G.pz + 8;
+  for (let i = 0; i < NUM_TILES; i++) {
+    if (tileZ[i] - TILE_LEN / 2 > camZ) {
+      tileZ[i] -= NUM_TILES * TILE_LEN;
+      world.layoutTile(i, tileZ[i]);
+    }
+  }
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    if (obstacles[i].zMin > G.pz + DESPAWN_BEHIND) {
+      release(obstacles[i].poolKind, obstacles[i].mesh);
+      obstacles.splice(i, 1);
+    }
+  }
+  pickups.update(0, G.pz + DESPAWN_BEHIND);
+  for (let i = coins.length - 1; i >= 0; i--) {
+    if (coins[i].z > G.pz + DESPAWN_BEHIND) {
+      freeCoin(coins[i]);
+      coins.splice(i, 1);
+    }
+  }
+}
+
+function animateRunner(dt, t) {
+  const r = runner;
+  r.root.position.set(G.px, G.py, G.pz);
+  if (G.state === 'menu') r.root.rotation.y = 0;
+  contactShadow.position.set(G.px,groundAt(G.px,G.pz,G.py)+.025,G.pz);
+  contactShadow.material.opacity=G.grounded?.24:.12;
+  const rolling = G.rollTimer > 0;
+  const k = damp(18, dt);
+
+  if (G.state === 'crashed' || G.state === 'over') {
+    r.root.rotation.x += (1.25 - r.root.rotation.x) * damp(6, dt);
+    if (glb) glb.mixer.update(0);
+    return;
+  }
+
+  // Lean into lane changes and turn slightly toward the new lane.
+  const lag = laneX(G.lane) - G.px;
+  G.lean += (clamp(lag * 0.16, -0.3, 0.3) - G.lean) * damp(14, dt);
+  r.root.rotation.z = -G.lean * (rolling ? 0.4 : 1);
+  r.root.rotation.y = -G.lean * 0.7;
+  if (G.state === 'house') { G.lean = 0; r.root.rotation.z = 0; r.root.rotation.y = G.yaw; }
+  if (G.state === 'menu') {
+    // idle bounce on the menu screen
+    G.phase += dt * 3;
+  } else {
+    G.phase += dt * (6 + G.speed * 0.6);
+  }
+  const s = Math.sin(G.phase);
+
+  // built-in runner pose
+  if (rolling) {
+    r.body.scale.y += (0.5 - r.body.scale.y) * k;
+    r.legL.rotation.x = r.legR.rotation.x = -1.4;
+    r.armL.rotation.x = r.armR.rotation.x = -2.2;
+  } else if (!G.grounded) {
+    r.body.scale.y += (1 - r.body.scale.y) * k;
+    r.legL.rotation.x = -1.0;
+    r.legR.rotation.x = 0.5;
+    r.armL.rotation.x = r.armR.rotation.x = -2.6;
+  } else {
+    r.body.scale.y += (1 - r.body.scale.y) * k;
+    const amp = G.state === 'menu' ? 0.15 : 0.95;
+    r.legL.rotation.x = s * amp;
+    r.legR.rotation.x = -s * amp;
+    r.armL.rotation.x = -s * amp * 0.9;
+    r.armR.rotation.x = s * amp * 0.9;
+  }
+  r.body.position.y = G.grounded && !rolling ? Math.abs(s) * 0.07 : 0;
+
+  // GLB character
+  if (glb) {
+    const want = G.state === 'menu' ? 'idle' : !G.grounded ? 'jump' : rolling ? 'roll' : G.ride > 0 ? 'idle' : G.landTimer > 0 ? 'land' : 'run';
+    playGlbAction(want);
+    if (glb.actions.run) glb.actions.run.timeScale = G.state === 'menu' ? 0.4 : Math.min(2, G.speed / CONFIG.startSpeed);
+    glb.pivot.scale.set(1,1,1);
+    glb.mixer.update(dt);
+    // foot lock (grounded only): lift him if a blend would sink a foot below the ground
+    let lift = 0;
+    if (glb.feet.length && G.grounded && G.state !== 'crashed' && G.state !== 'over') {
+      glb.pivot.position.y = 0;
+      glb.model.updateWorldMatrix(true, true);
+      glb.model.traverse((o) => { if (o.isSkinnedMesh) o.skeleton.update(); });
+      const lowest = glb.footMinY() + glb.sole - G.py;
+      if (lowest < -0.01) lift = Math.min(0.12, -lowest - 0.01); // real blend dips are under ~10 cm
+    }
+    glb.lift = (glb.lift ?? 0) + (lift - (glb.lift ?? 0)) * (lift > (glb.lift ?? 0) ? 1 : damp(30, dt));
+    glb.pivot.position.y = glb.lift + (G.ride > 0 ? 0.14 : 0);
+    if (glb.flutter) {
+      // shirt catches more wind the faster he runs, flares in the air, settles when idle
+      const running = G.state === 'playing' ? 0.45 + 0.55 * (G.speed - CONFIG.startSpeed) / (CONFIG.maxSpeed - CONFIG.startSpeed) : 0.12;
+      const target = running + (G.grounded ? 0 : 0.35) + (rolling ? 0.25 : 0);
+      glb.windNow = (glb.windNow ?? 0) + (target - (glb.windNow ?? 0)) * damp(4, dt);
+      updateShirtFlutter(glb.flutter, glb.model, { time: t, wind: glb.windNow });
+    }
+  }
+}
+
+function updateCamera(dt, t) {
+  const tx = G.px * 0.8;
+  const ty = 4.3 + G.py * 0.6;
+  camera.position.x += (tx - camera.position.x) * damp(8, dt);
+  camera.position.y += (ty - camera.position.y) * damp(6, dt);
+  camera.position.z = G.pz + 7.8;
+  if (G.shake > 0) {
+    G.shake = Math.max(0, G.shake - dt);
+    camera.position.x += (Math.random() - 0.5) * G.shake;
+    camera.position.y += (Math.random() - 0.5) * G.shake;
+  }
+  tmpLook.set(G.px * 0.85, 1.4 + G.py * 0.5, G.pz - 8);
+  if (HR.ease > 0 && G.state !== 'house') {
+    // glide back to the normal chase camera after the house
+    HR.ease = Math.max(0, HR.ease - dt / 1.3);
+    const e = HR.ease * HR.ease * (3 - 2 * HR.ease);
+    camera.position.z = G.pz + 7.8 + HR.camOff.z * e;
+    camera.position.x += HR.camOff.x * e * damp(3, dt);
+    tmpLook.lerp(HR.look, e);
+  }
+  if (G.state === 'house' && HR.exit) {
+    // swing round to watch the runner go up the walk and through the door
+    const near = HR.phase === 'approach' ? clamp((G.pz - (HR.exit.z + 7)) / 25, 0, 1) : 0;
+    const w = 1 - near;
+    const cx = HR.exit.x * 0.35, cz = HR.exit.z + 9.5;
+    camera.position.x += (cx - camera.position.x) * damp(2.2 * w + 0.01, dt);
+    camera.position.y += (3.4 - camera.position.y) * damp(2 * w + 0.01, dt);
+    camera.position.z = G.pz + 7.8 + (cz - (G.pz + 7.8)) * w;
+    const fx = HR.phase === 'approach' ? HR.exit.x * 0.55 : (G.px + HR.exit.x) / 2;
+    tmpLook.lerp(new THREE.Vector3(fx, 1.4, HR.exit.z - 0.5), w);
+    HR.look.copy(tmpLook);
+    HR.camOff.set(camera.position.x - G.px * 0.8, 0, camera.position.z - (G.pz + 7.8));
+  }
+  if (testCamera) { // close-up camera for automated visual checks only
+    camera.position.set(G.px + testCamera[0], G.py + testCamera[1], G.pz + testCamera[2]);
+    tmpLook.set(G.px + testCamera[3], G.py + testCamera[4], G.pz + testCamera[5]);
+  }
+  camera.lookAt(tmpLook);
+  const portraitBoost = camera.aspect < 1 ? (1 - camera.aspect) * 30 : 0; // wider view on phones
+  const fov = 62 + portraitBoost + (G.speed - CONFIG.startSpeed) * 0.35;
+  if (Math.abs(camera.fov - fov) > 0.05) {
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
+}
+
+let lastScore = -1;
+let lastCoins = -1;
+function updateHud() {
+  if (G.score !== lastScore) ui.score.textContent = (lastScore = G.score);
+  if (G.coins !== lastCoins) ui.coins.textContent = (lastCoins = G.coins);
+}
+
+const timer = new THREE.Timer();
+function frame(timestamp) {
+  timer.update(timestamp);
+  const raw = timer.getDelta();
+  const dt = Math.min(raw, 0.1) * testTimeScale;
+  if (raw > 0 && raw < 0.25) renderAvg = renderAvg * 0.95 + raw * 1000 * 0.05;
+  qualityClock += dt;
+  if (qualityClock >= 1.5) {
+    qualityClock = 0;
+    const now = timer.getElapsed();
+    let next = renderRatio;
+    if (quality.trial) {
+      // A resolution drop that did not speed frames up means the device is frame-capped
+      // (e.g. iPhone Low Power Mode at 30 fps): undo it and stop trying for a while.
+      if (renderAvg > quality.trial.avg * 0.9) { next = quality.trial.ratio; quality.holdUntil = now + 25; }
+      quality.trial = null;
+    } else if (renderAvg > 19.5 && renderRatio > minPixelRatio && now > quality.holdUntil) {
+      quality.trial = { ratio: renderRatio, avg: renderAvg };
+      next = Math.max(minPixelRatio, renderRatio - 0.2); fastStreak = 0;
+    } else if (renderAvg < 17.4) {
+      if (++fastStreak >= 4 && renderRatio < maxPixelRatio) { next = Math.min(maxPixelRatio, renderRatio + 0.1); fastStreak = 0; }
+    } else fastStreak = 0;
+    if (next !== renderRatio) { renderRatio = next; renderer.setPixelRatio(renderRatio); updatePixelScale(); }
+  }
+  const t = timer.getElapsed();
+  if (G.state === 'paused') { renderer.render(scene, camera); requestAnimationFrame(frame); return; }
+
+  pickups.update(dt, G.pz + DESPAWN_BEHIND);
+  if (G.state === 'house' || G.state === 'playing' || (G.state === 'crashed' && G.caught)) {
+    chaseClock += dt;
+    if (G.state !== 'crashed') chaser.record(chaseClock, G.px, G.py, G.pz);
+    chaser.update(dt, chaseClock, G.speed, G.pz);
+  }
+  if (G.state === 'house') updateHouseRun(Math.min(dt, 0.05));
+  else if (G.state === 'playing') { const steps=Math.max(1,Math.ceil(dt/(1/60))); for(let i=0;i<steps && G.state==='playing';i++)updatePlaying(dt/steps); }
+  else if (G.state === 'crashed') {
+    G.crashTimer -= dt;
+    // everyone's speed keeps the same clock in a timed race, even while you're down
+    if (race.on && race.mode === 'timed') G.speed = Math.min(CONFIG.maxSpeed, G.speed + CONFIG.acceleration * dt);
+    if (G.crashTimer <= 0) { if (race.on && race.mode === 'timed' && !race.ended) raceRespawn(); else gameOver(); }
+  }
+  if (race.on) raceTick();
+
+  for (const c of coins) if (c.idx >= 0) setCoinMatrix(c, t);
+  if (coins.length) for (const k in coinBatches) if (coinBatches[k].count) coinBatches[k].instanceMatrix.needsUpdate = true;
+  animateRunner(dt, t);
+  updateCamera(dt, t);
+  setSeason(-G.pz);
+  world.update(t, dt, camera, G.pz, weights, pixelScale);
+  landmark.update(Math.min(dt, 0.05), G.pz, seasonMix);
+  bonusHouses.update(G.pz);
+  trains.sync();
+  updateHud();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+resetGame();
+if (!CONFIG.playerModel) finishModelLoad('fallback');
+requestAnimationFrame(frame);
+
+// Small debug handle (handy for testing in the console)
+window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFIG,
+  get trains() { return { ready: trains.ready, cars: trains.stats() }; },
+  get missions() { return { stars: missions.stars, daily: missions.dailyView(), holiday: missions.holidayView().map((h) => [h.id, h.done]) }; },
+  openMissions() { openMissions(); }, missionsEvent(ev, data) { return missions.event(ev, data); }, closeMissions() { closeMissions(); },
+  testSkateboard() { if (glb && !glb.board) glb.board = attachSkateboard(glb, glb.actions.run?.getClip()); return !!glb?.board; },
+  set timeScale(v) { testTimeScale = v; },
+  testStumble() { stumble(); },
+  testRaceSeed(seed) { raceSetup.seed = seed; },
+  get party() { return { code: party.code, uid: party.uid, state: party.meta?.state, raceNo: party.meta?.raceNo || 0, players: Object.keys(party.players).length }; },
+  get race() { return { ...race, d: Math.round(-G.pz - (G.startD || 0)), state: G.state }; },
+  testRaceSecs(n) { MODES.timed.secs = n; },
+  testStandings() { return standings(party.room, race.raceNo, race.mode); },
+  get ghosts() { return ghosts.info; },
+  get course() { return courseLog.slice(); },
+  async testScoreCard(score = 2580, reached = 'Christmas') { const b = await scoreCard({ name: Players.current()?.name, score, runner: characterId, reached }); return b ? new Uint8Array(await b.arrayBuffer()) : null; },
+  get bonusHouses() { return bonusHouses.info; },
+  testOutfit(id) { setOutfit(id); return !!characterCache.get(characterId)?.outfit; },
+  testPickup(lane, ahead) { pickups.spawn(laneX(lane), G.pz - ahead); },
+  get ride() { return { time: G.ride || 0, safe: G.safe || 0, pickups: pickups.items.length }; },
+  quitToMenu() { quitToMenu(); },
+  get chaser() { return { ready: chaser.ready, active: chaser.active, visible: chaser.root.visible, pos: chaser.root.position.toArray(), trail: chaser.trail.length, phase: chaser.ret?.phase || (chaser.active ? 'chase' : ''), yaw: chaser.root.rotation.y }; },
+  get houseRun() { return { phase: HR.phase, slot: HR.slot, next: HR.nextName, visible: runner.root.visible, x: G.px, z: G.pz, state: G.state }; },
+  get model() { return {character: characterId, outfit: characterCache.get(characterId)?.outfit?.name ?? null, watch: !!glb?.watch, flutterVerts: glb?.flutter?.flutterVerts ?? 0, wind: glb?.windNow ?? 0, status: modelStatus, clip: glb?.current?.getClip().name, actions: Object.keys(glb?.actions || {}), scale: glb?.pivot.scale.y, time: glb?.current?.time}; },
+  get season(){return {name:currentSeason,mix:seasonMix,holiday:holiday.f<0.5?holiday.cur:holiday.next,from:holiday.cur,next:holiday.next,blend:holiday.f,n:holiday.n}}, get performance(){return {ratio:renderRatio,frameMs:renderAvg,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,programs:renderer.info.programs?.length,freeCandy:COIN_CAP-coinSlots.candy.length,freeCanes:COIN_CAP-coinSlots.cane.length,coinsOut:Object.fromEntries(Object.entries(coinSlots).map(([k,v])=>[k,v.length])),pooled:[...pools.values()].reduce((a,l)=>a+l.length,0)}},
+  testCandy(lane, dz) { for (let i = 0; i < 5; i++) addCoin(laneX(lane), 1.0, G.pz - dz - i * 2.2); return coins.length; },
+  testSpawn(type, lane, dz){ const n = courseLog.length; const t = spawnObstacle(type, lane, G.pz - dz).type; courseLog.length = n; return t; }, get testTime(){ return performance.now(); },
+  // Deterministic integration test hooks; no external service or network access.
+  measureHeight(){ if(!glb) return null; const b=skinnedBounds(glb.model); return {height:b.max.y-b.min.y, bottom:b.min.y-G.py}; },
+  set invincible(v) { testInvincible = !!v; },
+  pick(id) { loadCharacter(id); },
+  set testCamera(v) { testCamera = v; },
+  get debugModel() { return glb?.model; },
+  get lift() { return glb?.lift; },
+  rayUV(nx, ny) { camera.updateMatrixWorld(); glb.model.updateMatrixWorld(true); glb.model.traverse((o) => { if (o.isSkinnedMesh) { o.skeleton.update(); o.computeBoundingSphere(); o.computeBoundingBox(); } }); const rc = new THREE.Raycaster(); rc.setFromCamera(new THREE.Vector2(nx, ny), camera); const hits = rc.intersectObject(glb.model, true).filter((h) => h.object.isSkinnedMesh);
+    if (!hits.length) return null; const h = hits[0]; const c = h.object.material.map.image; const g = c.getContext('2d'); const U = h.uv.x * c.width, V = (h.object.material.map.flipY ? 1 - h.uv.y : h.uv.y) * c.height;
+    g.fillStyle = '#ff00ff'; g.beginPath(); g.arc(U, V, 10, 0, 7); g.fill(); h.object.material.map.needsUpdate = true; return { uv: h.uv.toArray(), face: h.face?.a, point: h.point.toArray() }; },
+  texInfo() { const out = []; glb?.model.traverse((o) => { if (o.isMesh) out.push({ name: o.name, canvas: !!o.material.map?.isCanvasTexture, off: o.material.map?.offset.toArray(), rep: o.material.map?.repeat.toArray(), uvNorm: o.geometry.attributes.uv?.normalized, uvType: o.geometry.attributes.uv?.array.constructor.name }); }); return out; },
+  watchInfo() { if (!glb?.watch) return null; const b = glb.model.getObjectByName(glb.watch.side + 'Hand'); const p = b.getWorldPosition(new THREE.Vector3()); return { pos: [p.x - G.px, p.y - G.py, p.z - G.pz], painted: glb.watch.painted, side: glb.watch.side }; },
+  // Jump straight to a distance (tests/preview only): clears the track ahead and rebuilds tiles.
+  testStartAt(i) { startPick.reached.add(i); startPick.index = i; renderStartPicker(); },
+  get startInfo() { return { reached: [...startPick.reached], index: startPick.index, startD: G.startD }; },
+  teleport(d, clear = false) {
+    for (const o of obstacles) release(o.poolKind, o.mesh);
+    obstacles.length = 0;
+    for (const c of coins) freeCoin(c);
+    coins.length = 0;
+    G.pz = -d; G.nextRowZ = G.pz - 40; G.laneEnd = [Infinity, Infinity, Infinity];
+    for (let i = 0; i < NUM_TILES; i++) { tileZ[i] = Math.round(G.pz / TILE_LEN) * TILE_LEN + TILE_LEN - i * TILE_LEN; world.layoutTile(i, tileZ[i]); }
+    landmark.reset(G.pz);
+    HR.slot = -1; HR.phase = ''; HR.ease = 0; landmark.manual = false; chaser.stop(); pickups.clear(); lastPickupD = -G.pz;
+    G.testRun = true; // teleporting is for tests: such runs are never posted
+    if (clear) G.nextRowZ = G.pz - 400; else spawnAhead();
+  },
+  get house() { const ex = landmark.doorExit(); return { ready: landmark.ready, slot: landmark.slot, side: landmark.side, distance: landmark.slotDistance(), door: landmark.door.angle, open: landmark.doorOpen, exit: ex && { position: ex.position.toArray(), forward: ex.forward.toArray() } }; },
+  houseDoor(open) { open ? landmark.openDoor() : landmark.closeDoor(); },
+  pause: pauseGame, resume: resumeGame,
+  testSeason(distance){setSeason(distance,true);}, testHighGate(){spawnObstacle('high',G.lane,G.pz-5);}
+
+};
