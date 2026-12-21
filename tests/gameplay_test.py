@@ -216,8 +216,15 @@ with sync_playwright() as p:
     late = samples[len(samples)//2:]
     check('reached Christmas and Easter during long run', any(s_['season'] == 'Christmas' for s_ in samples) and any(s_['season'] == 'Easter' for s_ in samples), [s_['season'] for s_ in samples])
     check('no page errors', not errors, errors)
-    # each new holiday/area uploads its own models once; after that the counts must hold still
-    last = samples[-4:]
+    # each new holiday/area uploads its own models once; after that the counts must hold still:
+    # go round the places already visited again and compare
+    pg.evaluate("__game.invincible = true")
+    last = []
+    for d in [400, 2800, 4300, 1200, 3600, 4600]:
+        if pg.evaluate("__game.G.state") != 'playing': pg.evaluate("__game.start()")
+        pg.evaluate(f"__game.teleport({d})"); time.sleep(LONG / 20)
+        last.append(pg.evaluate('__game.performance'))
+    last = last[2:]
     check('GPU geometries stable (no leak)', max(s_['geometries'] for s_ in last) - min(s_['geometries'] for s_ in last) <= 4, [s_['geometries'] for s_ in samples])
     check('textures stable (no leak)', len({s_['textures'] for s_ in last}) == 1, [s_['textures'] for s_ in samples])
     check('obstacle count bounded', max(s_['obs'] for s_ in samples) < 40)

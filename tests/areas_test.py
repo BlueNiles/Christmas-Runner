@@ -42,6 +42,28 @@ with sync_playwright() as p:
         pg.screenshot(path=f'/tmp/area_{cid}.png')
         kinds = pg.evaluate("[...new Set(__game.coins.map(c => c.kind))]")
         check(f'{coin}s in the {cid}', coin in kinds, kinds)
+    # each area's own hazard: rolling boulder, bouncing tumbleweed, falling meteor
+    for seg, kind in [(5, 'boulder'), (6, 'tumbleweed'), (7, 'meteor')]:
+        pg.evaluate(f"__game.teleport({seg*L + 300}, true)")
+        pg.evaluate("__game.testSpawn('hazard', 0, 60)")
+        o0 = pg.evaluate("(o => ({kind: o.hazard, z: o.zMax, y0: o.y0}))(__game.obstacles.find(o => o.hazard))")
+        time.sleep(1.5)
+        pg.screenshot(path=f'/tmp/hazard_{kind}.png')
+        o1 = pg.evaluate("(o => o && ({kind: o.hazard, z: o.zMax, y0: o.y0}))(__game.obstacles.find(o => o.hazard))")
+        check(f'{kind} in its area', o0['kind'] == kind, o0)
+        if kind == 'meteor':
+            pg.wait_for_function("(o => !o || o.y0 === 0)(__game.obstacles.find(o => o.hazard))", timeout=20000)
+            check('meteor lands and becomes solid before the runner gets there', pg.evaluate("(o => !!o && o.y0 === 0 && o.zMax < __game.G.pz)(__game.obstacles.find(o => o.hazard))"), o1)
+        else:
+            check(f'{kind} rolls toward the runner', o1 and o1['z'] > o0['z'] + 3, (o0, o1))
+    # a boulder crash ends the run when not invincible
+    pg.evaluate(f"__game.teleport({5*L + 300}, true); __game.invincible = false")
+    pg.evaluate("__game.testSpawn('hazard', __game.G.lane, 30)")
+    pg.wait_for_function("__game.G.state !== 'playing'", timeout=20000)
+    check('running into a boulder crashes', pg.evaluate("__game.G.state") in ('over', 'crashing', 'crash', 'crashed'), pg.evaluate("__game.G.state"))
+    pg.evaluate("__game.quitToMenu()"); time.sleep(0.3)
+    pg.evaluate("__game.invincible = true; __game.start()"); pg.wait_for_function("__game.G.state==='playing'")
+    pg.evaluate(f"__game.teleport({7*L + 200}, true)"); time.sleep(1)
     # low gravity: a jump on the moon lasts longer than at home
     def airtime():
         pg.wait_for_function("__game.G.grounded", timeout=10000)

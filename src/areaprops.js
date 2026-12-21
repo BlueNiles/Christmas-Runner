@@ -250,3 +250,36 @@ export function crystalCoinGeo() {
   g.add(oct, 0xd8a0ff, [0.13, -0.08, 0], [0.07, 0.13, 0.07], [0, 0, 0.5]);
   return g.build();
 }
+
+// ---------------------------------------------------------------- moving hazards
+export function boulderGeo() { // rolls down the track at you (jungle)
+  const g = new Geo();
+  const ico = new THREE.IcosahedronGeometry(1, 1);
+  g.add(ico, 0x8a8a7a, [0, 0, 0], [0.62, 0.6, 0.6]);
+  g.add(SPH_LO, 0x4cbc52, [0.2, 0.42, 0.2], [0.3, 0.14, 0.3]);  // moss
+  g.add(SPH_LO, 0x3f8a3a, [-0.3, -0.1, 0.42], [0.22, 0.2, 0.12]);
+  return g.build();
+}
+export function tumbleweedGeo() { // bounces along (desert)
+  const g = new Geo();
+  for (let i = 0; i < 9; i++) g.add(TORUS, i % 2 ? 0xb08a52 : 0x9a7442, [0, 0, 0], [0.5, 0.5, 0.5], [i * 0.7, i * 1.3, i * 0.4]);
+  return g.build();
+}
+export function meteorGeo() { // falls out of the sky and stays as a smoking rock (space)
+  const g = new Geo();
+  const ico = new THREE.IcosahedronGeometry(1, 1);
+  g.add(ico, 0x5a4a44, [0, 0.45, 0], [0.7, 0.5, 0.6], [0.3, 0.5, 0]);
+  g.add(SPH_LO, 0x3a302c, [0.45, 0.25, 0.2], [0.35, 0.28, 0.3]);
+  return g.build();
+}
+export function meteorGlowGeo() {
+  const g = new Geo();
+  g.add(SPH_LO, 0xff7a2a, [0, 0.5, 0], [0.5, 0.36, 0.45]);
+  return g.build();
+}
+export function warnRingGeo() {
+  const g = new Geo();
+  g.add(TORUS, 0xff3a3a, [0, 0.06, 0], [0.9, 0.9, 0.4], [Math.PI / 2, 0, 0]);
+  g.add(CYL, 0xff5a3a, [0, 0.04, 0], [0.5, 0.02, 0.5]);
+  return g.build();
+}

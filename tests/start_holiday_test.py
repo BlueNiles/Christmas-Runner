@@ -12,7 +12,7 @@ with sync_playwright() as p:
     check('picker hidden for a new player', pg.locator('#start-wrap.hidden').count() == 1)
     pg.evaluate("__game.testStartAt(3)")
     check('picker shows after unlocking', pg.locator('#start-wrap:not(.hidden)').count() == 1)
-    check('locked holidays are disabled', pg.locator('.sh:disabled').count() == 3, pg.locator('.sh:disabled').count())
+    check('locked holidays are disabled', pg.locator('.sh:disabled').count() == 6, pg.locator('.sh:disabled').count())
     pg.screenshot(path='/tmp/startpick.png')
     pg.evaluate("__game.invincible = true; __game.start()"); pg.wait_for_function("__game.G.state==='playing'")
     time.sleep(2)

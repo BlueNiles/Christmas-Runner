@@ -198,6 +198,9 @@ world.skipHouse = (z, side) => landmark.blocks(z, side) || bonusHouses.blocks(z,
 const trainModels = {};
 for (const [k, v] of Object.entries(globalThis.__runnerPrivateModels || {})) if (k.startsWith('train-')) trainModels[k.slice(6)] = v;
 const trains = new TrainFleet(scene, { width: TRAIN_W, height: TRAIN_H, models: trainModels });
+// Send every train texture to the GPU once loaded, so a car type seen for the first time
+// (often deep in a run, in a new area) doesn't stall a frame while it uploads.
+trains.loaded.then(() => { for (const m of Object.values(trains.meshes)) if (m.material.map) renderer.initTexture(m.material.map); });
 // Perro guards the family house: he chases whoever comes back out (unless you are Perro).
 const chaser = new Chaser(scene, { url: globalThis.__runnerPrivateModels?.Perro || 'assets/perro.glb', height: 0.8, fenceX: world.edgeX });
 let chaseClock = 0;
@@ -909,6 +912,27 @@ function freeCoin(c) {
   hideCoin(c);
 }
 
+const HAZARD = { jungle: 'boulder', desert: 'tumbleweed', space: 'meteor' };
+const HAZARD_GEO = { boulder: AP.boulderGeo, tumbleweed: AP.tumbleweedGeo, meteor: AP.meteorGeo };
+// Per frame: roll, bounce, or drop out of the sky.
+function animateHazard(o, dt, t) {
+  const body = o.mesh.children[0];
+  if (o.hazard === 'boulder') body.rotation.x += o.vz * dt / 0.6;
+  else if (o.hazard === 'tumbleweed') { body.rotation.x += o.vz * dt / 0.5; body.position.y = 0.55 + Math.abs(Math.sin(t * 5 + o.x)) * 0.55; }
+  else {
+    const ring = o.mesh.children[1];
+    const ahead = G.pz - o.zMax; // metres until the runner reaches it
+    if (o.fall < 0 && ahead < 38) o.fall = 0;
+    if (o.fall >= 0 && o.fall < 1) {
+      o.fall = Math.min(1, o.fall + dt / 0.85);
+      body.position.y = 40 * (1 - o.fall) * (1 - o.fall);
+      body.position.x = 6 * (1 - o.fall);
+      body.rotation.z += dt * 4;
+      if (o.fall >= 1) { o.y0 = 0; o.y1 = 0.95; ring.visible = false; body.position.set(0, 0, 0); beep(90, 0.25, 'sawtooth', 0.05, 0.4); }
+    }
+    if (ring.visible) ring.scale.setScalar(0.85 + 0.25 * Math.abs(Math.sin(t * 8)));
+  }
+}
 function movingTrainAllowed(lane, z) {
   // A train driving toward the player must not sweep through anything already placed
   // in its lane, and nothing hard may be ahead in any lane (keeps every row escapable).
@@ -925,6 +949,28 @@ function spawnObstacle(type, lane, z) {
   } else if (type === 'high') {
     o = { type, lane, x, w: 2.0, y0: 1.35, y1: 2.75, zMin: z - 0.1, zMax: z + 0.1, hard: false, mesh: makeBarrier('high', theme) };
     o.mesh.position.set(x, 0, z);
+  } else if (type === 'hazard') {
+    // the areas' own hazards: a boulder rolling at you, a bouncing tumbleweed, a falling meteor.
+    // All are jumped over; the meteor only becomes solid once it has landed.
+    const kind = HAZARD[theme] || 'boulder';
+    const mesh = acquire('hz' + kind, () => {
+      const grp = new THREE.Group();
+      const body = new THREE.Mesh(cached('hz' + kind, HAZARD_GEO[kind]), P.litVC);
+      grp.add(body);
+      if (kind === 'meteor') {
+        const glow = new THREE.Mesh(cached('hzmg', AP.meteorGlowGeo), P.glowVC); body.add(glow);
+        grp.add(new THREE.Mesh(cached('hzring', AP.warnRingGeo), P.glowVC));
+      }
+      return grp;
+    });
+    mesh.userData.kind = 'hz' + kind;
+    const body = mesh.children[0];
+    body.rotation.set(0, 0, 0); body.position.set(0, kind === 'meteor' ? 0 : 0.6, 0);
+    const moving = kind !== 'meteor';
+    o = { type, lane, x, w: 1.7, y0: kind === 'meteor' ? 99 : 0, y1: kind === 'tumbleweed' ? 1.15 : 1.15, zMin: z - 0.55, zMax: z + 0.55,
+      hard: false, mesh, hazard: kind, vz: moving ? (kind === 'boulder' ? 6 : 4.5) : 0, fall: -1 };
+    if (kind === 'meteor') { body.position.y = 40; mesh.children[1].visible = true; mesh.children[1].scale.setScalar(1); }
+    mesh.position.set(x, 0, z);
   } else {
     const L = Math.round(rand(14, 26) / 2) * 2; // even lengths share cached geometry
     const ramp = type === 'ramp';
@@ -973,7 +1019,9 @@ function spawnRow(z) {
   for (const lane of lanes.slice(0, wanted)) {
     const canHard = !middleBusy && hardCount < 2;
     const nearHouse = trainBlocksHouse(lane, dist); // keep the family house in view
+    const hAt = holidayAt(dist), area = !!HAZARD[hAt.f < 0.5 ? hAt.cur : hAt.next] && !inHouseZone(dist);
     const type = weighted({
+      hazard: area && dist > 250 && movingTrainAllowed(lane, z) ? 0.12 : 0,
       low: 0.26,
       high: 0.24,
       ramp: nearHouse ? 0 : 0.2,
@@ -1609,6 +1657,7 @@ function updatePlaying(dt) {
       o.zMin += d;
       o.mesh.position.z += d;
     }
+    if (o.hazard) animateHazard(o, dt, performance.now() / 1000);
   }
 
   // vertical physics
@@ -1678,7 +1727,7 @@ function updatePlaying(dt) {
   for (const o of obstacles) {
     if (o.passed || o.zMin < G.pz + PLAYER_HALF_D + 0.3) continue;
     o.passed = true;
-    if (o.type === 'low') missions.event('clearLow', { holiday: o.theme });
+    if (o.type === 'low' || o.type === 'hazard') missions.event('clearLow', { holiday: o.theme });
     else if (o.type === 'high') missions.event('clearHigh', { holiday: o.theme });
   }
   G.score = Math.max(0, Math.floor(-G.pz - (G.startD || 0)));
