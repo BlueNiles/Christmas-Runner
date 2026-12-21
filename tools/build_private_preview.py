@@ -21,8 +21,12 @@ modules=[
  ('powerup','src/powerup.js',{'three':'three','./skateboard.js':'skateboard'}),
  ('leaderboard','src/leaderboard.js',{}),
  ('outfits','src/outfits.js',{'three':'three','./props.js':'props'}),
+ ('players','src/players.js',{'./leaderboard.js':'leaderboard'}),
+ ('rtdb','src/rtdb.js',{'./leaderboard.js':'leaderboard'}),
+ ('party','src/party.js',{'./rtdb.js':'rtdb','./leaderboard.js':'leaderboard'}),
+ ('ghosts','src/ghosts.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','three/addons/utils/SkeletonUtils.js':'skeleton'}),
  ('bonushouses','src/bonushouses.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./holidays.js':'holidays'}),
- ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./landmark.js':'landmark','./trains.js':'trains','./skateboard.js':'skateboard','./chaser.js':'chaser','./powerup.js':'powerup','./leaderboard.js':'leaderboard','./outfits.js':'outfits','./bonushouses.js':'bonushouses','./holidays.js':'holidays','./missions.js':'missions','./world.js':'world','./props.js':'props','./cruz.js':'cruz'}),
+ ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./landmark.js':'landmark','./trains.js':'trains','./skateboard.js':'skateboard','./chaser.js':'chaser','./powerup.js':'powerup','./leaderboard.js':'leaderboard','./outfits.js':'outfits','./bonushouses.js':'bonushouses','./players.js':'players','./party.js':'party','./ghosts.js':'ghosts','./holidays.js':'holidays','./missions.js':'missions','./world.js':'world','./props.js':'props','./cruz.js':'cruz'}),
 ]
 data=[]
 for name,path,deps in modules:
