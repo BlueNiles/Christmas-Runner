@@ -59,8 +59,10 @@ const CONFIG = {
   // the loop you are). Try the old one with ?curve=classic in the address.
   curve: (() => { try { return new URLSearchParams(location.search).get('curve') === 'classic' ? 'classic' : 'steps'; } catch { return 'steps'; } })(),
   stepsAcceleration: 0.52,
+  stepsMaxSpeed: 30,      // top speed for the steps curve (classic: maxSpeed 36)
 };
 const accelNow = () => (CONFIG.curve === 'steps' ? CONFIG.stepsAcceleration : CONFIG.acceleration);
+const topNow = () => (CONFIG.curve === 'steps' ? CONFIG.stepsMaxSpeed : CONFIG.maxSpeed);
 // How hard the track is at distance d. warm: 0 at the start of a run .. 1 after the warm-up;
 // diff: 0 .. 1 over the first stretch; stage: houses/tunnels passed this run (0-4).
 function difficultyAt(d) {
@@ -1023,7 +1025,7 @@ function animateHazard(o, dt, t) {
   else {
     const ring = o.mesh.children[1];
     const ahead = G.pz - o.zMax; // metres until the runner reaches it
-    if (o.fall < 0 && ahead < 38) { o.fall = 0; music.whoosh(); }
+    if (o.fall < 0 && ahead < 52) { o.fall = 0; music.whoosh(); } // lands with room to spare
     if (o.fall >= 0 && o.fall < 1) {
       o.fall = Math.min(1, o.fall + dt / 0.85);
       body.position.y = 40 * (1 - o.fall) * (1 - o.fall);
@@ -1212,7 +1214,7 @@ function spawnAhead() {
     if (!inHouseZone(-G.nextRowZ)) spawnRow(G.nextRowZ);
     // in a race the gap comes from distance (not the runner's current speed), so a runner who
     // stumbled still meets exactly the same course
-    const sp = G.raceSeed != null ? Math.min(CONFIG.maxSpeed, Math.sqrt(CONFIG.startSpeed ** 2 + 2 * accelNow() * Math.max(0, -G.nextRowZ - (G.startD || 0)))) : G.speed;
+    const sp = G.raceSeed != null ? Math.min(topNow(), Math.sqrt(CONFIG.startSpeed ** 2 + 2 * accelNow() * Math.max(0, -G.nextRowZ - (G.startD || 0)))) : G.speed;
     const { warm, stage } = difficultyAt(-G.nextRowZ);
     // roomier rows while warming up; a little tighter at each later stop
     G.nextRowZ -= Math.max(14, rand(17, 25) + sp * 0.35 + (1 - warm) * 9 - stage * 1.2);
@@ -1895,7 +1897,7 @@ const tmpLook = new THREE.Vector3();
 const _footV = new THREE.Vector3();
 
 function updatePlaying(dt) {
-  G.speed = Math.min(CONFIG.maxSpeed, G.speed + accelNow() * dt);
+  G.speed = Math.min(topNow(), G.speed + accelNow() * dt);
   G.runSecs = (G.runSecs || 0) + dt;
   const prevPz = G.pz;
   G.pz -= G.speed * dt * (G.ride > 0 ? RIDE.boost : 1);
@@ -2017,6 +2019,17 @@ function maybeStartHouseRun() {
   if (!landmark.ready || HR.slot === landmark.slot || !landmark.hasHouse) return;
   const D = landmark.slotDistance();
   const d = -G.pz;
+  // timed races: no stopping at the house, everyone runs straight past (the season still
+  // changes and the welcome card still shows)
+  if (race.on && race.mode === 'timed') {
+    if (d >= D - 6) {
+      HR.slot = landmark.slot;
+      const h = holidayAt(D + 30);
+      showHolidayCard(h.name, h.color);
+      missions.event('house', { from: holidayAt(D - 30).cur });
+    }
+    return;
+  }
   if (d < D - 36 || d > D - 6) return;
   const ex = landmark.doorExit();
   if (!ex) return;
@@ -2269,7 +2282,7 @@ function animateRunner(dt, t) {
     glb.pivot.position.y = glb.lift + (G.ride > 0 ? 0.14 : 0);
     if (glb.flutter) {
       // shirt catches more wind the faster he runs, flares in the air, settles when idle
-      const running = G.state === 'playing' ? 0.45 + 0.55 * (G.speed - CONFIG.startSpeed) / (CONFIG.maxSpeed - CONFIG.startSpeed) : 0.12;
+      const running = G.state === 'playing' ? 0.45 + 0.55 * (G.speed - CONFIG.startSpeed) / (topNow() - CONFIG.startSpeed) : 0.12;
       const target = running + (G.grounded ? 0 : 0.35) + (rolling ? 0.25 : 0);
       glb.windNow = (glb.windNow ?? 0) + (target - (glb.windNow ?? 0)) * damp(4, dt);
       updateShirtFlutter(glb.flutter, glb.model, { time: t, wind: glb.windNow });
@@ -2375,7 +2388,7 @@ function frame(timestamp) {
   else if (G.state === 'crashed') {
     G.crashTimer -= dt;
     // everyone's speed keeps the same clock in a timed race, even while you're down
-    if (race.on && race.mode === 'timed') G.speed = Math.min(CONFIG.maxSpeed, G.speed + accelNow() * dt);
+    if (race.on && race.mode === 'timed') G.speed = Math.min(topNow(), G.speed + accelNow() * dt);
     if (G.crashTimer <= 0) { if (race.on && race.mode === 'timed' && !race.ended) raceRespawn(); else gameOver(); }
   }
   if (race.on) raceTick();
@@ -2433,7 +2446,7 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   get roomHits() { const r = party.room || {}; return { hits: r.hits?.[race.raceNo] || {}, res: r.hitres?.[race.raceNo] || {}, items: r.meta?.items }; },
     testGiveItem(id) { sab.held = id; sab.heldS = 1; itemBtn.show(id); },
   testUseItem() { sabUse(); },
-  get curve() { return { curve: CONFIG.curve, ...difficultyAt(-G.pz), speed: G.speed }; },
+  get curve() { return { curve: CONFIG.curve, ...difficultyAt(-G.pz), speed: G.speed, top: topNow() }; },
   set testSit(v) { testSit = !!v; },
   get cam() { return camera.position.toArray().map((v) => +v.toFixed(2)); },
   get perroVisit() { return { phase: HR.phase, visited: HR.visited, chloe: !!HR.chloe, px: G.px, pz: G.pz, clip: glb?.current?.getClip().name }; },
