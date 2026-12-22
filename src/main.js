@@ -47,12 +47,26 @@ const CONFIG = {
   laneWidth: 2.4,
   startSpeed: 15,      // units per second
   maxSpeed: 36,
-  acceleration: 0.22,  // speed gained per second
+  acceleration: 0.22,  // speed gained per second (classic curve)
   gravity: 42,
   jumpVelocity: 13.5,  // peak ≈ 2.2 m: clears barriers, NOT trains (use the ramps)
   rollDuration: 0.85,
   movingTrainSpeed: 9,
+  // Difficulty curve. 'steps': every run warms up from wherever it starts, reaches top speed
+  // in about 40 s, then each house or tunnel passed makes the obstacles a step trickier.
+  // 'classic': the original curve (slow climb to top speed, obstacle mix set by how far into
+  // the loop you are). Try the old one with ?curve=classic in the address.
+  curve: (() => { try { return new URLSearchParams(location.search).get('curve') === 'classic' ? 'classic' : 'steps'; } catch { return 'steps'; } })(),
+  stepsAcceleration: 0.52,
 };
+const accelNow = () => (CONFIG.curve === 'steps' ? CONFIG.stepsAcceleration : CONFIG.acceleration);
+// How hard the track is at distance d. warm: 0 at the start of a run .. 1 after the warm-up;
+// diff: 0 .. 1 over the first stretch; stage: houses/tunnels passed this run (0-4).
+function difficultyAt(d) {
+  if (CONFIG.curve === 'classic') return { warm: 1, diff: Math.min(1, d / 1800), stage: 0 };
+  const run = Math.max(0, d - (G.startD || 0));
+  return { warm: Math.min(1, run / 350), diff: Math.min(1, run / 900), stage: Math.min(4, Math.floor(run / HOLIDAY.length)) };
+}
 
 // =====================================================================
 // Constants & helpers
@@ -1091,7 +1105,7 @@ function spawnObstacle(type, lane, z) {
 
 function spawnRow(z) {
   const dist = -z;
-  const diff = Math.min(1, dist / 1800);
+  const { warm, diff, stage } = difficultyAt(dist);
   const free = [0, 1, 2].map((l) => z <= G.laneEnd[l] - 5);
   const lanes = shuffle([0, 1, 2].filter((l) => free[l]));
   if (!lanes.length) return;
@@ -1099,7 +1113,9 @@ function spawnRow(z) {
   let hardCount = free.filter((f) => !f).length; // lanes still occupied by long trains
   const middleBusy = !free[1];
   const r = rng();
-  const wanted = r < 0.38 - 0.12 * diff ? 1 : r < 0.85 ? 2 : 3;
+  // warm-up rows are mostly single barriers; later stops bring more two- and three-lane rows
+  const one = warm < 1 ? 0.88 - 0.5 * warm : Math.max(0.12, 0.38 - 0.12 * diff - 0.05 * stage);
+  const wanted = r < one ? 1 : warm < 1 || r < 0.85 - 0.04 * stage ? 2 : 3;
 
   const placed = [];
   const hAt = holidayAt(dist), area = !!HAZARD[hAt.f < 0.5 ? hAt.cur : hAt.next] && !inHouseZone(dist);
@@ -1107,12 +1123,12 @@ function spawnRow(z) {
     const canHard = !middleBusy && hardCount < 2;
     const nearHouse = trainBlocksHouse(lane, dist); // keep the family house in view
     const type = weighted({
-      hazard: area && dist > 250 && movingTrainAllowed(lane, z) ? 0.12 : 0,
+      hazard: area && dist > 250 && warm >= 1 && movingTrainAllowed(lane, z) ? 0.12 + 0.03 * stage : 0,
       low: 0.26,
       high: 0.24,
       ramp: nearHouse ? 0 : 0.2,
-      train: canHard && !nearHouse ? 0.2 + 0.1 * diff : 0,
-      moving: canHard && !nearHouse && !trainBlocksHouse(lane, dist - 120) && dist > 250 && movingTrainAllowed(lane, z) ? 0.05 + 0.12 * diff : 0,
+      train: canHard && !nearHouse ? (0.2 + 0.1 * diff + 0.03 * stage) * (0.35 + 0.65 * warm) : 0,
+      moving: canHard && !nearHouse && !trainBlocksHouse(lane, dist - 120) && dist > 250 && warm >= 1 && movingTrainAllowed(lane, z) ? 0.05 + 0.12 * diff + 0.04 * stage : 0,
     });
     if (type === 'train' || type === 'moving') hardCount++;
     placed.push(spawnObstacle(type, lane, z));
@@ -1173,8 +1189,10 @@ function spawnAhead() {
     if (!inHouseZone(-G.nextRowZ)) spawnRow(G.nextRowZ);
     // in a race the gap comes from distance (not the runner's current speed), so a runner who
     // stumbled still meets exactly the same course
-    const sp = G.raceSeed != null ? Math.min(CONFIG.maxSpeed, Math.sqrt(CONFIG.startSpeed ** 2 + 2 * CONFIG.acceleration * Math.max(0, -G.nextRowZ - (G.startD || 0)))) : G.speed;
-    G.nextRowZ -= rand(17, 25) + sp * 0.35;
+    const sp = G.raceSeed != null ? Math.min(CONFIG.maxSpeed, Math.sqrt(CONFIG.startSpeed ** 2 + 2 * accelNow() * Math.max(0, -G.nextRowZ - (G.startD || 0)))) : G.speed;
+    const { warm, stage } = difficultyAt(-G.nextRowZ);
+    // roomier rows while warming up; a little tighter at each later stop
+    G.nextRowZ -= Math.max(14, rand(17, 25) + sp * 0.35 + (1 - warm) * 9 - stage * 1.2);
   }
 }
 
@@ -1732,7 +1750,7 @@ const tmpLook = new THREE.Vector3();
 const _footV = new THREE.Vector3();
 
 function updatePlaying(dt) {
-  G.speed = Math.min(CONFIG.maxSpeed, G.speed + CONFIG.acceleration * dt);
+  G.speed = Math.min(CONFIG.maxSpeed, G.speed + accelNow() * dt);
   G.runSecs = (G.runSecs || 0) + dt;
   const prevPz = G.pz;
   G.pz -= G.speed * dt * (G.ride > 0 ? RIDE.boost : 1);
@@ -2088,7 +2106,7 @@ function animateRunner(dt, t) {
   if (glb) {
     const want = HR.phase === 'sit' && glb.actions.sit ? 'sit' : testSit && glb.actions.sit ? 'sit' : G.state === 'menu' ? 'idle' : !G.grounded ? 'jump' : rolling ? 'roll' : G.ride > 0 ? 'idle' : G.landTimer > 0 ? 'land' : 'run';
     playGlbAction(want);
-    if (glb.actions.run) glb.actions.run.timeScale = G.state === 'menu' ? 0.4 : Math.min(2, G.speed / CONFIG.startSpeed);
+    if (glb.actions.run) glb.actions.run.timeScale = G.state === 'menu' ? 0.4 : Math.min(2.45, G.speed / CONFIG.startSpeed); // legs keep up all the way to top speed
     glb.pivot.scale.set(1,1,1);
     glb.mixer.update(dt);
     // foot lock (grounded only): lift him if a blend would sink a foot below the ground
@@ -2209,7 +2227,7 @@ function frame(timestamp) {
   else if (G.state === 'crashed') {
     G.crashTimer -= dt;
     // everyone's speed keeps the same clock in a timed race, even while you're down
-    if (race.on && race.mode === 'timed') G.speed = Math.min(CONFIG.maxSpeed, G.speed + CONFIG.acceleration * dt);
+    if (race.on && race.mode === 'timed') G.speed = Math.min(CONFIG.maxSpeed, G.speed + accelNow() * dt);
     if (G.crashTimer <= 0) { if (race.on && race.mode === 'timed' && !race.ended) raceRespawn(); else gameOver(); }
   }
   if (race.on) raceTick();
@@ -2263,6 +2281,7 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   testStumble() { stumble(); },
   testJetpack(lane = 1, dz = 10) { jetpacks.spawn(laneX(lane), G.pz - dz); }, get fly() { return { fly: G.fly || 0, py: G.py, backpack: backpack.visible }; },
   get music() { return music.state; },
+  get curve() { return { curve: CONFIG.curve, ...difficultyAt(-G.pz), speed: G.speed }; },
   set testSit(v) { testSit = !!v; },
   get cam() { return camera.position.toArray().map((v) => +v.toFixed(2)); },
   get perroVisit() { return { phase: HR.phase, visited: HR.visited, chloe: !!HR.chloe, px: G.px, pz: G.pz, clip: glb?.current?.getClip().name }; },
