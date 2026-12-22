@@ -42,6 +42,7 @@ for name,path,deps in modules:
 models={'L':base64.b64encode((root/'assets/player.glb').read_bytes()).decode()}
 if (root/'assets/house.glb').exists(): models['House']=base64.b64encode((root/'assets/house.glb').read_bytes()).decode()
 if (root/'assets/hoka.glb').exists(): models['Hoka']=base64.b64encode((root/'assets/hoka.glb').read_bytes()).decode()
+if (root/'assets/maria.glb').exists(): models['Maria']=base64.b64encode((root/'assets/maria.glb').read_bytes()).decode()
 if (root/'assets/perro.glb').exists(): models['Perro']=base64.b64encode((root/'assets/perro.glb').read_bytes()).decode()
 if (root/'assets/miles.glb').exists(): models['Miles']=base64.b64encode((root/'assets/miles.glb').read_bytes()).decode()
 if (root/'assets/cruz.glb').exists(): models['Cruz']=base64.b64encode((root/'assets/cruz.glb').read_bytes()).decode()
