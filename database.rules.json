@@ -15,6 +15,7 @@
           "startAt": { ".validate": "newData.isNumber()" },
           "created": { ".validate": "newData.isNumber()" },
           "host": { ".validate": "newData.isString() && newData.val().length < 64" },
+          "items": { ".validate": "newData.isBoolean()" },
           "state": { ".validate": true },
           "$other": { ".validate": false }
         },
@@ -45,6 +46,30 @@
               "d": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100000" },
               "alive": { ".validate": "newData.isBoolean()" },
               "outAt": { ".validate": "newData.isNumber()" },
+              "$other": { ".validate": false }
+            }
+          }
+        },
+        "hits": {
+          "$race": {
+            "$key": {
+              ".write": "auth != null && $key.beginsWith(auth.uid + '_') && !data.exists()",
+              ".validate": "newData.hasChildren(['to', 'item', 'at'])",
+              "to": { ".validate": "newData.isString() && newData.val().length < 64" },
+              "item": { ".validate": "newData.isString() && newData.val().matches(/^[a-z]{2,12}$/)" },
+              "s": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 2" },
+              "at": { ".validate": "newData.isNumber()" },
+              "$other": { ".validate": false }
+            }
+          }
+        },
+        "hitres": {
+          "$race": {
+            "$key": {
+              ".write": "auth != null && $key.beginsWith(auth.uid + '_') && !data.exists()",
+              ".validate": "newData.hasChildren(['hit', 'r'])",
+              "hit": { ".validate": "newData.isString() && newData.val().length < 96" },
+              "r": { ".validate": "newData.isString() && newData.val().matches(/^(hit|dodged|blocked|missed)$/)" },
               "$other": { ".validate": false }
             }
           }

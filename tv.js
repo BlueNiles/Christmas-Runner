@@ -159,6 +159,7 @@
       if (meta.mode === 'timed') { var left = Math.max(0, meta.startAt + meta.secs * 1000 - now) / 1000; $('race-clock').textContent = Math.floor(left / 60) + ':' + ('0' + Math.floor(left % 60)).slice(-2); }
       else $('race-clock').textContent = list.filter(function (x) { return !x.out; }).length + ' still running';
       $('race-rows').innerHTML = rowsHtml(list, meta.mode) || '<p class="sub">Waiting for runners…</p>';
+      renderFeed(meta.raceNo);
       return;
     }
     if (meta.state === 'done' && meta.raceNo && meta.raceNo !== dismissed) {
@@ -171,6 +172,7 @@
       return;
     }
     show('lobby');
+    $('items-tog').innerHTML = meta.items === false ? '&#127873; Throwing items: OFF' : '&#127873; Throwing items: ON';
     var players = room.players || {}, ids = Object.keys(players);
     $('players').innerHTML = ids.map(function (u) { var p = players[u]; return '<div class="pl"><img src="' + portrait(p.runner) + '" alt="">' + esc(p.name) + '</div>'; }).join('');
     $('lobby-hint').textContent = ids.length ? ids.length + ' player' + (ids.length > 1 ? 's' : '') + ' ready. Start a race when everyone is in!' : 'Waiting for players to join…';
@@ -181,6 +183,28 @@
         '</div><div class="bar" style="background:none;font-size:2.2vh;opacity:.8">' + (r.wins ? r.wins + ' win' + (r.wins > 1 ? 's' : '') + ' · ' : '') + r.races + ' race' + (r.races > 1 ? 's' : '') + '</div><div class="m">' + r.best + ' m</div></div>';
     }).join('');
   }
+
+  // sabotage: banners for the latest throws ("Uncle Joe hit Mom with a snowball!")
+  var ITEMS = { web: ['\uD83D\uDD78\uFE0F', 'a spider web'], confetti: ['\uD83C\uDF8A', 'a confetti blast'], pie: ['\uD83E\uDD67', 'a pie'], snowball: ['\u2744\uFE0F', 'a snowball'],
+    egg: ['\uD83E\uDD5A', 'an egg'], banana: ['\uD83C\uDF4C', 'a banana peel'], tumbleweed: ['\uD83C\uDF35', 'a tumbleweed'], meteor: ['\u2604\uFE0F', 'a meteor'], snowstorm: ['\uD83C\uDF28\uFE0F', 'a snowstorm'] };
+  function renderFeed(raceNo) {
+    var hits = (room.hits || {})[raceNo] || {}, res = (room.hitres || {})[raceNo] || {}, players = room.players || {}, now = serverNow();
+    var outcome = {};
+    Object.keys(res).forEach(function (k) { if (res[k] && res[k].hit) outcome[res[k].hit] = res[k].r; });
+    var recent = Object.keys(hits).map(function (k) { return { k: k, h: hits[k] }; })
+      .filter(function (x) { return x.h && now - (x.h.at || 0) < 4500; })
+      .sort(function (a, b) { return b.h.at - a.h.at; }).slice(0, 3);
+    $('feed').innerHTML = recent.map(function (x) {
+      var it = ITEMS[x.h.item] || ['', 'something'], from = (players[x.k.split('_')[0]] || {}).name || 'Someone', to = (players[x.h.to] || {}).name || 'someone';
+      var r = outcome[x.k], txt;
+      if (r === 'dodged' || r === 'missed') txt = to + ' dodged ' + from + "'s " + it[1].replace(/^an? /, '') + '!';
+      else if (r === 'blocked') txt = to + "'s shield blocked " + from + '!';
+      else if (r === 'hit') txt = from + ' hit ' + to + ' with ' + it[1] + '!';
+      else txt = from + ' threw ' + it[1] + ' at ' + to + '!';
+      return '<div class="ban' + (r && r !== 'hit' ? ' miss' : '') + '">' + it[0] + ' ' + esc(txt) + '</div><br>';
+    }).join('');
+  }
+  $('items-tog').onclick = function () { call('PATCH', 'rooms/' + code + '/meta', { items: (room.meta || {}).items === false }).catch(function () {}); };
 
   // remote control: arrow keys move between buttons, OK presses
   function buttons() { return Array.prototype.slice.call(document.querySelectorAll('button')).filter(function (b) { return b.offsetParent !== null; }); }

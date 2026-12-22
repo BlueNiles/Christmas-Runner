@@ -7,6 +7,11 @@
   <link rel="icon" href="assets/icons/icon-192.png" />
   <style>
     * { box-sizing: border-box; }
+    #feed { position: fixed; left: 34vw; right: 2vw; bottom: 9vh; text-align: center; pointer-events: none; }
+    #feed .ban { display: inline-block; margin: .6vh auto; padding: 1.2vh 3vh; border-radius: 3vh; background: #ffd23f; color: #2a1a00; font-weight: 900; font-size: 5vh;
+      box-shadow: 0 1vh 3vh #0008; animation: banin .35s ease-out; }
+    #feed .ban.miss { background: #9fd8ff; }
+    @keyframes banin { from { transform: scale(.4) translateY(4vh); opacity: 0; } to { transform: none; opacity: 1; } }
     html, body { margin: 0; height: 100%; background: #0d0a1f; color: #fff; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
     body { background: radial-gradient(90% 70% at 30% 0%, #4b2a8a 0%, transparent 60%), radial-gradient(80% 60% at 100% 100%, #7a1f4f 0%, transparent 60%), #0d0a1f; }
     .wrap { display: flex; height: 100vh; padding: 3vh 3vw; gap: 3vw; }
@@ -68,6 +73,7 @@
         <div class="btns">
           <button id="start-timed">&#9201; Start timed race (3 min)</button>
           <button class="alt" id="start-last">&#127942; Start last one standing</button>
+          <button class="ghost" id="items-tog">&#127873; Throwing items: ON</button>
         </div>
         <h2 style="margin-top:3vh;font-size:3.4vh" id="board-h">Tonight's best</h2>
         <div class="rows" id="board"></div>
@@ -79,6 +85,7 @@
       <div id="v-race" class="hidden">
         <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 id="race-mode">Timed race</h2><div class="clock" id="race-clock">3:00</div></div>
         <div class="rows" id="race-rows" style="margin-top:2vh"></div>
+        <div id="feed"></div>
       </div>
       <div id="v-done" class="hidden">
         <h2 id="done-title">Race over!</h2>

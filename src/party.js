@@ -5,6 +5,7 @@
 //   live     {<uid>: {r: raceNo, d, lane, y, s, a, t}}   positions during a race (5 per second)
 //   results  {<raceNo>: {<uid>: {name, runner, d, alive, outAt}}}
 //   board    {<uid>_<pid>: {name, runner, best, races, wins}}   tonight's party leaderboard
+//   hits / hitres                                       sabotage throws (see sabotage.js)
 // A race starts at meta.startAt (server time); every phone counts down to the same moment and
 // builds the same course from meta.seed.
 import * as DB from './rtdb.js';
@@ -82,6 +83,7 @@ export class PartyClient {
     const next = {
       state: 'countdown', mode, secs: MODES[mode].secs, raceNo: (m.raceNo || 0) + 1,
       seed: Math.floor(Math.random() * 2 ** 31), startAt: Math.round(DB.serverNow() + 6000),
+      items: m.items !== false, // items stay on unless someone switched them off
     };
     await DB.patch(`rooms/${this.code}/meta`, next);
   }
@@ -111,6 +113,19 @@ export class PartyClient {
     const key = `${this.uid}_${this.player.pid}`;
     const old = await DB.get(`rooms/${this.code}/board/${key}`).catch(() => null);
     if (old) await DB.patch(`rooms/${this.code}/board/${key}`, { wins: (old.wins || 0) + 1 }).catch(() => {});
+  }
+
+  // Sabotage: items on/off for the room's races, a throw at someone, and what happened to it.
+  async setItems(on) { await DB.patch(`rooms/${this.code}/meta`, { items: !!on }); }
+  async throwAt(to, item, s) {
+    this._n = (this._n || 0) + 1;
+    const key = `${this.uid}_${Date.now().toString(36)}${this._n}`;
+    await DB.put(`rooms/${this.code}/hits/${this.meta?.raceNo || 0}/${key}`, { to, item, s, at: DB.SERVER_TIME }).catch(() => {});
+    return key;
+  }
+  async resolveHit(hitKey, r) {
+    this._m = (this._m || 0) + 1;
+    await DB.put(`rooms/${this.code}/hitres/${this.meta?.raceNo || 0}/${this.uid}_${this._m}`, { hit: hitKey, r }).catch(() => {});
   }
 
   async markDone() { if (this.meta?.state !== 'done') await DB.patch(`rooms/${this.code}/meta`, { state: 'done' }).catch(() => {}); }

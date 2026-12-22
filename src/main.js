@@ -7,6 +7,7 @@ import { addSpaceGear } from './spacegear.js';
 import { JetpackPickups, makeJetpack } from './jetpack.js';
 import { Music } from './music.js';
 import { makeSitClip } from './perrosit.js';
+import * as SAB from './sabotage.js';
 import { TrainFleet } from './trains.js';
 import { attachSkateboard, addCapBrim, makeRideBoard } from './skateboard.js';
 import { BoardPickups } from './powerup.js';
@@ -1039,11 +1040,32 @@ function movingTrainAllowed(lane, z) {
   return !obstacles.some((o) => (o.lane === lane && o.zMax > z - 1) || (o.hard && o.zMin > z));
 }
 
-function spawnObstacle(type, lane, z) {
+function spawnObstacle(type, lane, z, opts = null) {
   const x = laneX(lane);
   const theme = themeAt(z);
   let o;
-  if (type === 'low') {
+  if (type === 'slip') {
+    // a thrown banana peel or egg splat lying in the lane (jump it or change lanes)
+    const kind = opts?.item === 'egg' ? 'egg' : 'banana';
+    const mesh = acquire('slip' + kind, () => {
+      const g = new THREE.Group();
+      if (kind === 'egg') {
+        const white = new THREE.Mesh(new THREE.CircleGeometry(0.75, 18), new THREE.MeshLambertMaterial({ color: 0xfffaf0 }));
+        white.rotation.x = -Math.PI / 2; white.scale.set(1, 0.7, 1); g.add(white);
+        const yolk = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8), new THREE.MeshLambertMaterial({ color: 0xffb21a, emissive: 0x442200 }));
+        yolk.scale.y = 0.45; yolk.position.set(0.1, 0.05, 0); g.add(yolk);
+        for (let i = 0; i < 4; i++) { const sh = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.18, 5), new THREE.MeshLambertMaterial({ color: [0xff8ac8, 0x8ad8ff, 0xb8ff8a, 0xffe08a][i] })); sh.position.set(Math.cos(i * 1.6) * 0.6, 0.06, Math.sin(i * 1.6) * 0.45); sh.rotation.z = 1.2; g.add(sh); }
+      } else {
+        const peel = new THREE.MeshLambertMaterial({ color: 0xffd83a, emissive: 0x332200 });
+        for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), peel); f.scale.set(1, 0.3, 2.6); f.position.set(Math.cos(i * 1.57) * 0.28, 0.05, Math.sin(i * 1.57) * 0.28); f.rotation.y = -i * 1.57 + Math.PI / 2; g.add(f); }
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.22, 6), new THREE.MeshLambertMaterial({ color: 0x6a4a2a })); stem.position.y = 0.12; g.add(stem);
+      }
+      return g;
+    });
+    mesh.userData.kind = 'slip' + kind;
+    o = { type, lane, x, w: 1.6, y0: 0, y1: 0.35, zMin: z - 0.6, zMax: z + 0.6, hard: false, mesh };
+    mesh.position.set(x, 0.02, z);
+  } else if (type === 'low') {
     o = { type, lane, x, w: 2.0, y0: 0, y1: 1.0, zMin: z - 0.15, zMax: z + 0.15, hard: false, mesh: makeBarrier('low', theme) };
     o.mesh.position.set(x, 0, z);
   } else if (type === 'high') {
@@ -1052,7 +1074,7 @@ function spawnObstacle(type, lane, z) {
   } else if (type === 'hazard') {
     // the areas' own hazards: a boulder rolling at you, a bouncing tumbleweed, a falling meteor.
     // All are jumped over; the meteor only becomes solid once it has landed.
-    const kind = HAZARD[theme] || 'boulder';
+    const kind = opts?.hazard || HAZARD[theme] || 'boulder';
     const mesh = acquire('hz' + kind, () => {
       const grp = new THREE.Group();
       const body = new THREE.Mesh(cached('hz' + kind, HAZARD_GEO[kind]), P.litVC);
@@ -1098,7 +1120,7 @@ function spawnObstacle(type, lane, z) {
   o.prevZMax = o.zMax;
   o.poolKind = o.train ? 'train' : o.mesh.userData.kind;
   obstacles.push(o);
-  if (courseLog.length < 400) courseLog.push([type, lane, Math.round(z)]);
+  if (courseLog.length < 400 && !opts?.soft) courseLog.push([type, lane, Math.round(z)]);
   G.laneEnd[lane] = Math.min(G.laneEnd[lane], o.zMin);
   return o;
 }
@@ -1135,6 +1157,7 @@ function spawnRow(z) {
   }
   placeCoins(z, placed, free);
   maybeJetpack(z, placed, free, hAt.f < 0.5 ? hAt.cur : hAt.next);
+  sabMaybeBox(z, placed, free);
   // now and then a skateboard floats over a free lane (not right in front of a train)
   if (dist - lastPickupD > RIDE.every && dist > 150 && rng() < 0.3) {
     const used = new Set(placed.map((o) => o.lane));
@@ -1504,6 +1527,8 @@ async function leaveRoom() {
 }
 function renderLobby() {
   const room = party.room || {}, meta = room.meta || {};
+  const ib = document.getElementById('pt-items');
+  if (ib) { const on = meta.items !== false; ib.textContent = on ? '\u{1F381} Throwing items: ON' : '\u{1F381} Throwing items: OFF'; ib.classList.toggle('secondary', !on); }
   document.getElementById('pt-room').textContent = party.code || '----';
   const players = Object.entries(room.players || {});
   document.getElementById('pt-players').innerHTML = players.map(([uid, p]) =>
@@ -1518,13 +1543,15 @@ function renderLobby() {
 function onRoomChange(room) {
   const meta = room?.meta;
   if (!meta) return;
+  if (race.on && race.started && !race.ended) sabIncoming(room);
   if (!partyEl.classList.contains('hidden')) renderLobby();
   // a new race: everyone in the room counts down together (unless it has already started)
   if (meta.state === 'countdown' && meta.raceNo !== race.raceNo && party.serverNow() < meta.startAt - 500 && !race.on && G.state === 'menu') beginCountdown(meta);
   if (race.on && race.ended) renderResults();
 }
 function beginCountdown(meta) {
-  Object.assign(race, { on: true, started: false, ended: false, out: false, won: false, mode: meta.mode || 'timed', secs: meta.secs || 180, startAt: meta.startAt, raceNo: meta.raceNo });
+  Object.assign(race, { on: true, started: false, ended: false, out: false, won: false, mode: meta.mode || 'timed', secs: meta.secs || 180, startAt: meta.startAt, raceNo: meta.raceNo, items: meta.items !== false });
+  sabReset();
   raceSetup.seed = meta.seed;
   closeParty(); closeWho();
   ui.menu.classList.add('hidden');
@@ -1589,7 +1616,7 @@ async function raceOut() {
   race.finishP = party.finish({ d: Math.max(0, -G.pz - (G.startD || 0)), alive: false, outAt: party.serverNow() }).catch(() => {});
   await race.finishP;
 }
-function showResults() { ghostsClear(); raceRes.classList.remove('hidden'); renderResults(); }
+function showResults() { ghostsClear(); sabReset(); raceRes.classList.remove('hidden'); renderResults(); }
 function renderResults() {
   const room = party.room, list = standings(room, race.raceNo, race.mode);
   const now = party.serverNow();
@@ -1628,6 +1655,10 @@ document.getElementById('pt-make').addEventListener('click', async (e) => {
   try { const code = await PartyClient.create({ host: 'phone' }); await joinRoom(code); } catch (err) { why.textContent = err.message; }
 });
 document.getElementById('pt-leave').addEventListener('click', async (e) => { e.stopPropagation(); if (party.code) await leaveRoom(); else closeParty(); });
+document.getElementById('pt-items')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (party.code) party.setItems(party.meta?.items === false).catch(() => toast(toastEl, { text: 'Could not change it. Check the internet.' }));
+});
 document.getElementById('pt-runner').addEventListener('click', (e) => { e.stopPropagation(); closeParty(); toast(toastEl, { text: 'Pick your runner, then tap Play to go back to the room.' }); });
 onRunnerPicked = (id) => { if (party.code) party.setRunner(id); };
 { const b = document.getElementById('party-btn'); b.addEventListener('pointerdown', (e) => e.stopPropagation()); b.addEventListener('click', openParty); }
@@ -1649,6 +1680,120 @@ function ghostsUpdate() {
   ghosts.update(others, Math.max(0, -G.pz - (G.startD || 0)), G.startD || 0);
 }
 function ghostsClear() { ghosts.clear(); }
+
+// ---------------------------------------------------------------- sabotage (races with items on)
+const sab = { held: null, shield: 0, immune: 0, seen: new Set(), pending: [], boxes: [], pool: [], lastBoxD: 0 };
+const itemBtn = SAB.itemButton(() => sabUse());
+function sabReset() {
+  sab.held = null; sab.shield = 0; sab.immune = 0; sab.seen.clear(); sab.pending.length = 0; sab.lastBoxD = 0;
+  for (const b of sab.boxes) { b.mesh.visible = false; sab.pool.push(b.mesh); }
+  sab.boxes.length = 0;
+  itemBtn.hide(); SAB.setShieldGlow(false);
+}
+// a mystery box now and then (same places on every phone: it comes from the race's course)
+function sabMaybeBox(z, placed, free) {
+  if (!race.on || !race.items) return;
+  const dist = -z;
+  if (dist - sab.lastBoxD < SAB.RULES.boxEvery || dist < 120 || rng() > 0.55) return;
+  const used = new Set(placed.map((o) => o.lane));
+  const lane = [1, 0, 2].find((l) => free[l] && !used.has(l) && !obstacles.some((o) => o.lane === l && o.zMax > z - 25 && o.zMin < z + 4));
+  if (lane === undefined) return;
+  const mesh = sab.pool.pop() || SAB.makeBox();
+  if (!mesh.parent) scene.add(mesh);
+  mesh.visible = true; mesh.position.set(laneX(lane), 1.1, z);
+  sab.boxes.push({ x: laneX(lane), z, mesh });
+  sab.lastBoxD = dist;
+}
+function raceList() { return standings(party.room, race.raceNo, race.mode); }
+function sabUpdate(dt) {
+  if (!race.on) return;
+  const t = performance.now() / 1000;
+  for (let i = sab.boxes.length - 1; i >= 0; i--) {
+    const b = sab.boxes[i];
+    b.mesh.rotation.y = t * 2; b.mesh.position.y = 1.1 + Math.sin(t * 3 + b.z) * 0.12;
+    if (b.z > G.pz + DESPAWN_BEHIND) { b.mesh.visible = false; sab.pool.push(b.mesh); sab.boxes.splice(i, 1); continue; }
+    if (Math.abs(b.x - G.px) < 1.1 && Math.abs(b.z - G.pz) < 1.3 && G.py < 2.6) {
+      b.mesh.visible = false; sab.pool.push(b.mesh); sab.boxes.splice(i, 1);
+      if (sab.held) continue;
+      const list = raceList().filter((x) => !x.out), me = list.findIndex((x) => x.uid === party.uid);
+      const place = list.length > 1 && me >= 0 ? me / (list.length - 1) : 0.5;
+      sab.held = SAB.pickItem(place, holiday.f < 0.5 ? holiday.cur : holiday.next);
+      sab.heldS = SAB.strengthFor(place);
+      itemBtn.show(sab.held);
+      beep(660, 0.08, 'square', 0.05, 1.5); setTimeout(() => beep(990, 0.12, 'square', 0.05, 1.2), 90);
+    }
+  }
+  if (sab.shield > 0) { sab.shield -= dt; if (sab.shield <= 0) SAB.setShieldGlow(false); }
+  // throws on their way to me
+  const now = party.serverNow();
+  for (let i = sab.pending.length - 1; i >= 0; i--) {
+    const p = sab.pending[i];
+    if (now < p.at) continue;
+    sab.pending.splice(i, 1);
+    if (sab.shield > 0) { sabBlocked(p.key); continue; }
+    if (G.lane !== p.lane || G.py > 0.6) { party.resolveHit(p.key, 'dodged'); toast(toastEl, { text: `Dodged ${p.from}'s ${SAB.ITEMS[p.item].name}!` }); continue; }
+    sabHitMe(p.key, p.item, p.s, p.from);
+  }
+  // a slippery thing that went past without touching me counts as dodged
+  for (const o of obstacles) if (o.soft && !o.resolved && o.zMin > G.pz + 2) { o.resolved = true; party.resolveHit(o.hitKey, 'dodged'); }
+}
+function sabUse() {
+  if (!sab.held || !race.on || race.ended) return;
+  const item = sab.held;
+  if (item === 'shield') {
+    sab.held = null; itemBtn.hide(); sab.shield = 12; SAB.setShieldGlow(true);
+    toast(toastEl, { text: 'Shield up! It blocks the next throw.' });
+    return;
+  }
+  const to = SAB.targetsFor(raceList(), party.uid, item);
+  if (!to.length) { toast(toastEl, { text: 'Nobody to throw at yet!' }); return; }
+  sab.held = null; itemBtn.hide();
+  SAB.flyIcon(item); music.whoosh(0.5);
+  for (const uid of to) party.throwAt(uid, item, sab.heldS || 1);
+  const names = to.map((u) => party.players[u]?.name || '?');
+  toast(toastEl, { text: `${SAB.ITEMS[item].icon} ${SAB.ITEMS[item].name[0].toUpperCase() + SAB.ITEMS[item].name.slice(1)} at ${names.length > 2 ? 'everyone ahead' : names.join(' and ')}!` });
+}
+// throws in the room aimed at me
+function sabIncoming(room) {
+  const hits = room?.hits?.[race.raceNo];
+  if (!hits) return;
+  const now = party.serverNow();
+  for (const [key, h] of Object.entries(hits)) {
+    if (sab.seen.has(key) || h.to !== party.uid) continue;
+    sab.seen.add(key);
+    if (!SAB.ITEMS[h.item] || now - (h.at || 0) > SAB.RULES.maxAge) continue;
+    const from = party.players[key.split('_')[0]]?.name || 'Someone';
+    if (now < sab.immune) { party.resolveHit(key, 'missed'); continue; }
+    const it = SAB.ITEMS[h.item];
+    SAB.showWarning(h.item, from); music.whoosh(0.8);
+    if (it.kind === 'slip' || it.kind === 'roll' || it.kind === 'meteor') {
+      // something lands in my lane up ahead: change lanes or jump to miss it
+      const ahead = it.kind === 'roll' ? 55 : it.kind === 'meteor' ? 46 : Math.max(22, G.speed * 1.2);
+      const type = it.kind === 'slip' ? 'slip' : 'hazard';
+      const o = spawnObstacle(type, G.lane, G.pz - ahead, { soft: true, hazard: it.kind === 'roll' ? 'tumbleweed' : it.kind === 'meteor' ? 'meteor' : null, item: h.item });
+      if (o) { o.soft = true; o.hitKey = key; o.item = h.item; o.from = from; o.s = h.s || 1; }
+    } else sab.pending.push({ key, item: h.item, s: h.s || 1, from, lane: G.lane, at: now + SAB.RULES.warn * 1000 });
+  }
+}
+function sabBlocked(key) {
+  sab.shield = 0; SAB.setShieldGlow(false);
+  party.resolveHit(key, 'blocked'); toast(toastEl, { text: 'Your shield blocked it!' });
+  beep(1200, 0.1, 'triangle', 0.05, 2);
+}
+function sabHitMe(key, item, s, from) {
+  const it = SAB.ITEMS[item];
+  sab.immune = party.serverNow() + SAB.RULES.immune * 1000;
+  party.resolveHit(key, 'hit');
+  if (it.kind === 'splat') { SAB.splat(item, 3 * s); beep(160, 0.2, 'sawtooth', 0.05, 0.5); }
+  else { G.speed = Math.max(CONFIG.startSpeed * 0.8, G.speed * (1 - 0.3 * s)); G.spin = 0.7; flash(0.2); beep(240, 0.25, 'triangle', 0.06, 0.4); }
+  toast(toastEl, { text: `${from} ${it.verb} you!` });
+}
+// running into a thrown slippery thing: spin and lose speed (never knocked out)
+function sabSoftHit(o) {
+  o.resolved = true;
+  if (sab.shield > 0) { sabBlocked(o.hitKey); return; }
+  sabHitMe(o.hitKey, o.item, o.s, o.from);
+}
 
 // ---------------------------------------------------------------- who's playing
 const whoEl = document.getElementById('who');
@@ -1809,6 +1954,7 @@ function updatePlaying(dt) {
   for (let oi = obstacles.length - 1; oi >= 0; oi--) {
     const o = obstacles[oi];
     if (!overlaps(o, G.px, G.py, G.pz, h)) continue;
+    if (o.soft) { if (!o.resolved) sabSoftHit(o); release(o.poolKind, o.mesh); obstacles.splice(oi, 1); continue; }
     if (G.safe > 0) continue;
     const wasInFront = prevPz - PLAYER_HALF_D >= o.prevZMax - 0.25;
     if (G.ride > 0 && !testInvincible) {
@@ -2073,6 +2219,7 @@ function animateRunner(dt, t) {
   G.lean += (clamp(lag * 0.16, -0.3, 0.3) - G.lean) * damp(14, dt);
   r.root.rotation.z = -G.lean * (rolling ? 0.4 : 1);
   r.root.rotation.y = -G.lean * 0.7;
+  if (G.spin > 0) { G.spin -= dt; r.root.rotation.y += (1 - Math.max(0, G.spin) / 0.7) * Math.PI * 2; } // spun round by a banana peel
   if (G.state === 'house') { G.lean = 0; r.root.rotation.z = 0; r.root.rotation.y = G.yaw; }
   if (G.state === 'menu') {
     // idle bounce on the menu screen
@@ -2217,6 +2364,7 @@ function frame(timestamp) {
 
   pickups.update(dt, G.pz + DESPAWN_BEHIND);
   jetpacks.update(dt, G.pz + DESPAWN_BEHIND);
+  sabUpdate(dt);
   if (G.state === 'house' || G.state === 'playing' || (G.state === 'crashed' && G.caught)) {
     chaseClock += dt;
     if (G.state !== 'crashed') chaser.record(chaseClock, G.px, G.py, G.pz);
@@ -2281,6 +2429,10 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   testStumble() { stumble(); },
   testJetpack(lane = 1, dz = 10) { jetpacks.spawn(laneX(lane), G.pz - dz); }, get fly() { return { fly: G.fly || 0, py: G.py, backpack: backpack.visible }; },
   get music() { return music.state; },
+  get sab() { return { held: sab.held, shield: sab.shield > 0, boxes: sab.boxes.map((b) => [Math.round(b.x * 10) / 10, Math.round(b.z)]), pending: sab.pending.length, immune: sab.immune > party.serverNow(), items: race.items }; },
+  get roomHits() { const r = party.room || {}; return { hits: r.hits?.[race.raceNo] || {}, res: r.hitres?.[race.raceNo] || {}, items: r.meta?.items }; },
+    testGiveItem(id) { sab.held = id; sab.heldS = 1; itemBtn.show(id); },
+  testUseItem() { sabUse(); },
   get curve() { return { curve: CONFIG.curve, ...difficultyAt(-G.pz), speed: G.speed }; },
   set testSit(v) { testSit = !!v; },
   get cam() { return camera.position.toArray().map((v) => +v.toFixed(2)); },
