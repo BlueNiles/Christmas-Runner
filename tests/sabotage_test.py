@@ -6,6 +6,7 @@ from playwright.sync_api import sync_playwright
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 mock = subprocess.Popen([sys.executable, os.path.join(ROOT, 'tests', 'mock_firebase.py'), '8099'])
 time.sleep(0.8)
+BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:8000/'
 ok = True
 def check(name, cond, info=''):
     global ok; ok &= bool(cond); print('PASS' if cond else 'FAIL', name, info)
@@ -19,7 +20,7 @@ try:
         pg.add_init_script("window.__rushTestBackend='http://127.0.0.1:8099';"
                            f"localStorage.setItem('holidayRushPlayer', JSON.stringify({{name:'{name}', family:null}}));"
                            f"localStorage.setItem('holidayRushCharacter', '{runner}')")
-        pg.goto('http://127.0.0.1:8000/'); pg.wait_for_function("window.__game && __game.model.status==='ready'", timeout=120000)
+        pg.goto(BASE); pg.wait_for_function("window.__game && __game.model.status==='ready'", timeout=120000)
         pg.evaluate("__game.testRaceSecs(45)")
         return pg
     A = phone('Uncle Joe', 'Cruz'); B = phone('Mom', 'Hoka')
@@ -34,7 +35,7 @@ try:
     # the TV, showing this room
     tvc = b.new_context(viewport={'width': 1280, 'height': 720}); tv = tvc.new_page(); tv.on('pageerror', lambda e: errs.append(f'TV: {e}'))
     tv.add_init_script(f"window.__rushTestBackend='http://127.0.0.1:8099'; localStorage.setItem('holidayRushTvRoom', JSON.stringify({{code:'{code}', at: Date.now()}}))")
-    tv.goto('http://127.0.0.1:8000/tv.html'); time.sleep(2)
+    tv.goto(BASE + 'tv.html'); time.sleep(2)
     A.click('[data-mode=timed]', force=True)
     A.wait_for_function("__game.race.started", timeout=20000); B.wait_for_function("__game.race.started", timeout=20000)
     A.evaluate("__game.invincible = true"); B.evaluate("__game.invincible = true")

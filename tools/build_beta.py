@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Build the hidden test copy of the game into <out>/beta/ (for trying new features on real
 phones and the TV before they go live). It shares the live site's assets and three.js but has
-its own copy of the code. Usage: python3 tools/build_beta.py <out-dir>"""
+its own copy of the code. Usage: python3 tools/build_beta.py <out-dir> [folder-name, default beta]"""
 import pathlib, re, shutil, sys
 root = pathlib.Path(__file__).resolve().parent.parent
-out = pathlib.Path(sys.argv[1]) / 'beta'
+name = sys.argv[2] if len(sys.argv) > 2 else 'beta'
+out = pathlib.Path(sys.argv[1]) / name
 if out.exists(): shutil.rmtree(out)
 (out / 'src').mkdir(parents=True)
 for f in (root / 'src').glob('*.js'): shutil.copy(f, out / 'src' / f.name)
@@ -31,7 +32,7 @@ html = html.replace('<title>Holiday Rush</title>', '<title>Holiday Rush (test co
 assert 'if (false)' in html
 (out / 'index.html').write_text(html)
 tv = (root / 'tv.html').read_text().replace('<head>', head, 1)
-tv = tv.replace('src="vendor/qrcode/qrcode.js"', 'src="beta/vendor/qrcode/qrcode.js"').replace('src="tv.js"', 'src="beta/tv.js"')
-assert 'beta/tv.js' in tv
+tv = tv.replace('src="vendor/qrcode/qrcode.js"', f'src="{name}/vendor/qrcode/qrcode.js"').replace('src="tv.js"', f'src="{name}/tv.js"')
+assert f'{name}/tv.js' in tv
 (out / 'tv.html').write_text(tv)
 print('built', out, sum(1 for _ in out.rglob('*') if _.is_file()), 'files')
