@@ -28,7 +28,7 @@ with sync_playwright() as p:
         # speed 600 m into the run: steps should be near the top already, classic still climbing
         pg.wait_for_function(f"-__game.G.pz - {start} >= 600", timeout=120000, polling=50)
         v600 = pg.evaluate("__game.G.speed")
-        secs = (30 - 15) / 0.3 if curve == 'steps' else (36 - 15) / 0.22
+        secs = (36 - 15) / (0.52 if curve == 'steps' else 0.22)
         pg.evaluate("__game.timeScale = 1")
         course = pg.evaluate("__game.course")
         early = rows(course, 0, 300, start)
@@ -36,9 +36,9 @@ with sync_playwright() as p:
         print(f'   {curve}: started at {start} m, speed {v600:.1f} at 600 m (top speed after ~{secs:.0f} s); first 300 m: {len(early)} rows, {singles:.0%} single barriers; start info {info}')
         if curve == 'steps':
             check('steps: warm-up when starting at Christmas (single barriers first)', start > 0 and singles >= 0.4 and max(len(r) for r in early) <= 2, (singles, early[:4]))
-            check('steps: gentler climb, top speed 30 in ~50 s', 23.5 <= v600 <= 30 and pg.evaluate('__game.curve.top') == 30, round(v600, 1))
+            check('steps: close to top speed 600 m in (top in ~40 s)', v600 >= 27, round(v600, 1))
             pg.evaluate(f"__game.teleport({start + 2*800 + 300})"); time.sleep(0.3)
-            c = pg.evaluate("__game.curve"); check('steps: two stops later the track is 2 steps harder, still no faster than 30', c['stage'] == 2 and c['speed'] <= 30.01, c)
+            c = pg.evaluate("__game.curve"); check('steps: two stops later the track is 2 steps harder', c['stage'] == 2, c)
         else:
             check('classic: still climbing 600 m in (top in ~95 s)', v600 <= 23.5, round(v600, 1))
         check(f'{curve}: no page errors', not errs, errs)
