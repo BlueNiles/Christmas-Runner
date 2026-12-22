@@ -52,8 +52,14 @@ with sync_playwright() as p:
         o1 = pg.evaluate("(o => o && ({kind: o.hazard, z: o.zMax, y0: o.y0}))(__game.obstacles.find(o => o.hazard))")
         check(f'{kind} in its area', o0['kind'] == kind, o0)
         if kind == 'meteor':
-            pg.wait_for_function("(o => !o || o.y0 === 0)(__game.obstacles.find(o => o.hazard))", timeout=20000)
-            check('meteor lands and becomes solid before the runner gets there', pg.evaluate("(o => !!o && o.y0 === 0 && o.zMax < __game.G.pz)(__game.obstacles.find(o => o.hazard))"), o1)
+            # watch every frame: it must touch down while the runner is still short of it
+            gap = pg.evaluate("""() => new Promise((res) => { const t0 = performance.now(); (function f() {
+              const o = __game.obstacles.find((x) => x.hazard === 'meteor');
+              if (!o) return res(null);
+              if (o.y0 === 0) return res(__game.G.pz - o.zMax);
+              if (performance.now() - t0 > 20000) return res('timeout');
+              requestAnimationFrame(f); })(); })""")
+            check('meteor lands and becomes solid before the runner gets there', isinstance(gap, (int, float)) and gap > 0, gap)
         else:
             check(f'{kind} rolls toward the runner', o1 and o1['z'] > o0['z'] + 3, (o0, o1))
     # a boulder crash ends the run when not invincible
