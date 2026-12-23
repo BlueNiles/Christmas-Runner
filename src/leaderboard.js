@@ -8,6 +8,7 @@ export const FIREBASE = {
   // data safe is the database rules.
   apiKey: 'AIzaSyDz_x2o9LyDkHntmDGspbC4nZk-yewkY8Q',
   projectId: 'holiday-rush-8d942',
+  databaseURL: 'https://holiday-rush-8d942-default-rtdb.firebaseio.com', // live party rooms
 };
 
 const LS = { auth: 'holidayRushAuth', name: 'holidayRushName', pending: 'holidayRushPending' };
@@ -16,6 +17,12 @@ const ls = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
 };
 export const enabled = () => !!(FIREBASE.apiKey && FIREBASE.projectId);
+// Automated tests point the game at a stand-in server (tests/mock_firebase.py) instead.
+const TEST = globalThis.__rushTestBackend || null;
+if (TEST) FIREBASE.databaseURL = TEST + '/db';
+const AUTH = TEST ? { token: TEST + '/token', signUp: TEST + '/signUp' } : {
+  token: 'https://securetoken.googleapis.com/v1/token', signUp: 'https://identitytoolkit.googleapis.com/v1/accounts:signUp',
+};
 
 // ---------------------------------------------------------------- names
 const ADJ = ['Speedy', 'Snow', 'Pumpkin', 'Turbo', 'Candy', 'Jolly', 'Spooky', 'Sunny', 'Zippy', 'Lucky', 'Frosty', 'Rocket', 'Merry', 'Sparky', 'Cosmic'];
@@ -38,12 +45,12 @@ export const savedName = () => ls.get(LS.name, '');
 export const saveName = (n) => ls.set(LS.name, n);
 
 // ---------------------------------------------------------------- auth (anonymous)
-async function idToken() {
+export async function idToken() {
   let a = ls.get(LS.auth);
   const now = Date.now();
   if (a && a.exp > now + 60e3) return a;
   if (a?.refresh) {
-    const r = await fetch(`https://securetoken.googleapis.com/v1/token?key=${FIREBASE.apiKey}`, {
+    const r = await fetch(`${AUTH.token}?key=${FIREBASE.apiKey}`, {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: `grant_type=refresh_token&refresh_token=${encodeURIComponent(a.refresh)}` });
     if (r.ok) {
@@ -52,7 +59,7 @@ async function idToken() {
       ls.set(LS.auth, a); return a;
     }
   }
-  const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${FIREBASE.apiKey}`, {
+  const r = await fetch(`${AUTH.signUp}?key=${FIREBASE.apiKey}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ returnSecureToken: true }) });
   if (!r.ok) throw new Error('sign-in failed ' + r.status);
   const j = await r.json();
@@ -74,11 +81,15 @@ export function weekKey(d = new Date()) {
 const val = (v) => (typeof v === 'number' ? (Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v }) : { stringValue: String(v) });
 const unval = (f) => Object.fromEntries(Object.entries(f || {}).map(([k, v]) => [k, v.integerValue !== undefined ? +v.integerValue : v.doubleValue ?? v.stringValue ?? v.timestampValue]));
 
+// A short id made from the player's name, so several people sharing a device keep separate scores.
+export const pidOf = (name) => (String(name).toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '').slice(0, 16) || 'player');
+
 async function writeBest(collection, rec, auth) {
-  const docName = `projects/${FIREBASE.projectId}/databases/(default)/documents/${collection}/${auth.uid}_${rec.character}`;
+  const pid = pidOf(rec.name);
+  const docName = `projects/${FIREBASE.projectId}/databases/(default)/documents/${collection}/${auth.uid}_${rec.character}_${pid}`;
   const fields = {
     name: val(rec.name), score: val(Math.floor(rec.score)), character: val(rec.character), holiday: val(rec.holiday),
-    coins: val(Math.floor(rec.coins)), secs: val(Math.round(rec.secs * 10) / 10 || 0.1), uid: val(auth.uid),
+    coins: val(Math.floor(rec.coins)), secs: val(Math.round(rec.secs * 10) / 10 || 0.1), uid: val(auth.uid), pid: val(pid),
   };
   const r = await fetch(`${base()}:commit`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth.token}` },
@@ -109,7 +120,7 @@ export async function retryPending() {
   if (p && navigator.onLine !== false) await submit(p);
 }
 
-// Top scores: one entry per player (their best runner), highest first.
+// Top scores: one entry per person (their best runner), highest first.
 export async function top(which = 'all', limit = 10) {
   if (!enabled()) throw new Error('not set up');
   const collectionId = which === 'week' ? weekKey() : 'scores';
@@ -119,7 +130,7 @@ export async function top(which = 'all', limit = 10) {
   if (!r.ok) throw new Error('scores ' + r.status);
   const rows = (await r.json()).filter((x) => x.document).map((x) => unval(x.document.fields));
   const seen = new Set(), out = [];
-  for (const row of rows) { if (seen.has(row.uid)) continue; seen.add(row.uid); out.push(row); if (out.length >= limit) break; }
+  for (const row of rows) { const who = row.uid + '/' + (row.pid || ''); if (seen.has(who)) continue; seen.add(who); out.push(row); if (out.length >= limit) break; }
   return out;
 }
 export const myUid = () => ls.get(LS.auth)?.uid || null;

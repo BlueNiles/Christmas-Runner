@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as P from './props.js';
+import * as A from './areaprops.js';
 
 import { holidayAt, holidayWeights, snowAt, HOLIDAYS } from './holidays.js';
 
@@ -45,7 +46,28 @@ const LOOK = {
     lawn: C(0x8fd06a), path: C(0xe6ddd0), bed: C(0x9a8a7a), gravel: C(0xd8d0c2), ramp: C(0xe8dcef),
     moon: C(0xfff6c8), hills: C(0x6aa86a), moonSize: 46, moonY: 80, stars: 0, glow: 0.45, sun: 1,
   },
+  // ---- adventure areas
+  jungle: {
+    skyTop: C(0x2f8a7a), skyBottom: C(0xd2f0a8), fog: C(0x7ab08a), fogNear: 24, fogFar: 118,
+    hemiSky: C(0xf0ffe0), hemiGround: C(0x3a6a32), hemiI: 1.9, moonLight: C(0xfff0c8), moonI: 1.9,
+    lawn: C(0x3f8f3a), path: C(0x8a6a48), bed: C(0x5a4232), gravel: C(0x7a6a4e), ramp: C(0x8a7a58),
+    moon: C(0xfff2b0), hills: C(0x24602e), moonSize: 50, moonY: 75, stars: 0, glow: 0.55, sun: 1,
+  },
+  desert: {
+    skyTop: C(0x3a86d6), skyBottom: C(0xffdca8), fog: C(0xf0cc98), fogNear: 40, fogFar: 165,
+    hemiSky: C(0xfff6e0), hemiGround: C(0xb08050), hemiI: 2.0, moonLight: C(0xfff0d0), moonI: 2.2,
+    lawn: C(0xe2bc7c), path: C(0xc89c6a), bed: C(0xa27a52), gravel: C(0xd8b888), ramp: C(0xc8966a),
+    moon: C(0xffe8a0), hills: C(0xc4784a), moonSize: 72, moonY: 62, stars: 0, glow: 0.4, sun: 1,
+  },
+  space: {
+    skyTop: C(0x020308), skyBottom: C(0x141a34), fog: C(0x0e1226), fogNear: 45, fogFar: 170,
+    hemiSky: C(0xd8e4ff), hemiGround: C(0x40404a), hemiI: 1.6, moonLight: C(0xf4f8ff), moonI: 2.0,
+    lawn: C(0x8e8e96), path: C(0x6c6c76), bed: C(0x55555e), gravel: C(0x9a9aa4), ramp: C(0x7a8090),
+    moon: C(0xfffaf0), hills: C(0x3a3a44), moonSize: 16, moonY: 90, stars: 1, glow: 1.1, sun: 0, earth: 1,
+  },
 };
+for (const k in LOOK) LOOK[k].earth ??= 0;
+const AREA_IDS = new Set(HOLIDAYS.filter((h) => h.area).map((h) => h.id));
 // House, roof, door and window colours, and eave light colours, per holiday.
 const PAL = {
   dead: { house: [0xe2457a, 0x2ab0b8, 0xf2a33a, 0x8a4fd1, 0xf5d24a, 0x3aa86a], roof: [0xb5553a, 0x9a4630, 0xc2643a],
@@ -422,6 +444,22 @@ export class World {
       tulips: new Batch(scene, P.tulipsGeo(), tint, 8, T),
       blossom: new Batch(scene, P.blossomTreeGeo(), tint, 4, T),
       bunny: new Batch(scene, P.bunnyGeo(), tint, 3, T),
+      // Jungle
+      jtree: new Batch(scene, A.jungleTreeGeo(), tint, 6, T),
+      palm: new Batch(scene, A.palmGeo(), tint, 6, T),
+      fern: new Batch(scene, A.fernGeo(), tint, 14, T),
+      ruin: new Batch(scene, A.ruinGeo(), tint, 3, T),
+      // Desert
+      cactus: new Batch(scene, A.cactusGeo(), tint, 10, T),
+      rock: new Batch(scene, A.rockGeo(), tint, 10, T),
+      store: new Batch(scene, A.storefrontGeo(), tint, 4, T, { color: true }),
+      mesa: new Batch(scene, A.mesaGeo(), tint, 3, T),
+      // Space
+      dome: new Batch(scene, A.domeGeo(), tint, 4, T),
+      antenna: new Batch(scene, A.antennaGeo(), tint, 4, T),
+      crater: new Batch(scene, A.craterGeo(), tint, 6, T),
+      mrock: new Batch(scene, A.moonRockGeo(), tint, 10, T),
+      beacon: new Batch(scene, A.beaconGeo(), tint, 10, T),
     };
     this.glows = new Glows(scene, 180, T);
 
@@ -430,6 +468,14 @@ export class World {
     this.bats = new Weather(scene, { count: 14, map: batTex(), colors: [0x120d18], box: [40, 7, 90], fall: 0, sway: 0.4, size: 0.9, frames: 2, yMin: 6, flap: 1 });
     this.petals = new Weather(scene, { count: 120, map: leafTex(), colors: [0xff9a0a, 0xffb81c, 0xff7a00, 0xff3fa4], box: [26, 8, 60], fall: 0.7, sway: 1.4, size: 0.22, spin: 2.6 });
     this.blossoms = new Weather(scene, { count: 160, map: leafTex(), colors: [0xffb7d5, 0xffd4e6, 0xffffff], box: [26, 8, 60], fall: 0.6, sway: 1.8, size: 0.2, spin: 3 });
+    this.jleaves = new Weather(scene, { count: 120, map: leafTex(), colors: [0x3fa646, 0x2f8a3a, 0x7ad05a, 0xc8e86a], box: [26, 8, 60], fall: 0.5, sway: 1.8, size: 0.3, spin: 2 });
+    this.dust = new Weather(scene, { count: 220, map: snowTex(), colors: [0xf0d0a0, 0xe0b880, 0xffe6c0], box: [30, 4, 70], fall: 0.15, sway: 3.2, size: 0.09 });
+    this.moondust = new Weather(scene, { count: 160, map: snowTex(), colors: [0xd8e4ff, 0xffffff, 0x9fd8ff], box: [30, 9, 70], fall: -0.12, sway: 0.5, size: 0.07 });
+    // Earth, hanging in the black sky over the moon base
+    this.earthMat = new THREE.MeshBasicMaterial({ map: A.earthTexture(), transparent: true, depthWrite: false, fog: false, opacity: 0 });
+    this.earth = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.earthMat);
+    this.earth.renderOrder = -1; this.earth.visible = false;
+    scene.add(this.earth);
     this._o = new THREE.Vector3();
     this.look = { moonSize: 64, moonY: 70, stars: 0.35, glow: 1, sun: 0 };
   }
@@ -476,7 +522,7 @@ export class World {
       }
       if (tileTheme === 'dead') put(this.b.papel, side * ex, 0, zCenter);
       // street lamps
-      const lampC = { halloween: 0xffa04a, dead: 0xffb46a, thanksgiving: 0xffc27a, christmas: 0xffd28a, easter: 0xfff2c8 }[tileTheme];
+      const lampC = { halloween: 0xffa04a, dead: 0xffb46a, thanksgiving: 0xffc27a, christmas: 0xffd28a, easter: 0xfff2c8, jungle: 0xffb05a, desert: 0xffd08a, space: 0x8ad8ff }[tileTheme];
       for (const lz of [-L / 4, L / 4]) {
         const lx = side * (ex + 2.8);
         put(this.b.lamp, lx, 0, zCenter + lz, 1, 1, 1, side > 0 ? -Math.PI / 2 : Math.PI / 2);
@@ -488,6 +534,7 @@ export class World {
     for (const side of [-1, 1]) {
       for (let k = 0; k < 2; k++) {
         const theme = pickTheme(r());
+        if (AREA_IDS.has(theme)) { this.areaSlot(theme, t, put, G, r, side, zCenter - L / 2 + 10 + k * 20 + (r() - 0.5) * 3); continue; }
         const xmas = theme === 'christmas', spooky = theme === 'halloween';
         const pal = PAL[theme];
         const zc = zCenter - L / 2 + 10 + k * 20 + (r() - 0.5) * 3;
@@ -633,13 +680,53 @@ export class World {
         put(this.b.pumpkin, lx, 0.6, lz, 0.5, 0.5, 0.5, r() * 6);
       } else if (xt === 'easter' && roll < 0.8) {
         put(this.b.egg, lx, 0.04, lz, 0.45, 0.45, 0.45, r() * 6, pick(P.EGG_COLORS, r));
+      } else if (xt === 'jungle') {
+        put(this.b.fern, lx, 0.03, lz, 0.8, 0.8, 0.8, r() * 6);
+      } else if (xt === 'desert' && roll < 0.8) {
+        put(this.b.rock, lx + side * 0.4, 0, lz, 0.4, 0.4, 0.4, r() * 6);
+      } else if (xt === 'space') {
+        put(this.b.beacon, lx, 0, lz);
+        G.put(t, lx, 1.9, lz, 0x6ad8ff, 1.2);
       }
+      if (xt === 'desert' && r() < 0.6) put(this.b.mesa, side * (34 + r() * 14), 0, zCenter + (r() - 0.5) * 20, 4 + r() * 4, 0.6 + r() * 0.6, 4 + r() * 4);
+      if (xt === 'space' && r() < 0.8) put(this.b.crater, side * (ex + 5 + r() * 8), 0.02, zCenter + (r() - 0.5) * L * 0.8, 0.6 + r() * 0.7, 1, 0.6 + r() * 0.7);
       // distant hills for depth
       put(this.b.hill, side * (48 + r() * 10), -6, zCenter + (r() - 0.5) * 10, 26 + r() * 10, 16 + r() * 8, 24);
     }
 
     for (const b of Object.values(this.b)) b.end(t);
     G.end(t);
+  }
+
+  // One house plot's worth of scenery in an adventure area (there are no houses there).
+  areaSlot(theme, t, put, G, r, side, zc) {
+    const ex = this.edgeX, ry = -side * Math.PI / 2;
+    const at = (w) => side * (ex + w); // w: metres out from the fence
+    if (theme === 'jungle') {
+      put(this.b.jtree, at(5 + r() * 4), 0, zc + (r() - 0.5) * 6, 1, 0.85 + r() * 0.4, 1, r() * 6);
+      put(this.b.palm, at(2.5 + r() * 2), 0, zc + 6 + r() * 3, 1, 0.9 + r() * 0.3, 1, r() * 6);
+      if (r() < 0.6) put(this.b.jtree, at(11 + r() * 4), 0, zc - 6, 1.2, 1.1, 1.2, r() * 6);
+      for (let i = 0; i < 3; i++) put(this.b.fern, at(1.6 + r() * 4), 0, zc + (r() - 0.5) * 16, 1, 0.8 + r() * 0.5, 1, r() * 6);
+      if (r() < 0.25) put(this.b.ruin, at(6.5), 0, zc, 1, 1, 1, ry);
+    } else if (theme === 'desert') {
+      if (r() < 0.55) {
+        put(this.b.store, at(6.2), 0, zc, 1, 1, 1, ry, pick([0xffffff, 0xf2d2b0, 0xd8b8a0, 0xe8c8a8], r));
+      } else {
+        put(this.b.cactus, at(3 + r() * 3), 0, zc + (r() - 0.5) * 8, 1, 0.8 + r() * 0.5, 1, r() * 6);
+        put(this.b.cactus, at(7 + r() * 4), 0, zc + (r() - 0.5) * 10, 1, 0.9 + r() * 0.6, 1, r() * 6);
+        put(this.b.rock, at(5 + r() * 4), 0, zc + (r() - 0.5) * 10, 0.7 + r() * 0.6, 0.6 + r() * 0.6, 0.7 + r() * 0.6, r() * 6);
+      }
+      if (r() < 0.5) put(this.b.cactus, at(1.8), 0, zc + 8, 0.6, 0.6, 0.6, r() * 6);
+    } else { // space
+      if (r() < 0.55) {
+        put(this.b.dome, at(7), 0, zc, 1, 1, 1, ry);
+        G.put(t, at(7) - side * 3.6, 1.0, zc, 0x9fd8ff, 1.6);
+      } else {
+        put(this.b.antenna, at(4 + r() * 3), 0, zc + (r() - 0.5) * 8, 1, 1, 1, r() * 6);
+        G.put(t, at(4), 6.2, zc, 0xff5a5a, 0.9);
+      }
+      for (let i = 0; i < 2; i++) put(this.b.mrock, at(2 + r() * 8), 0, zc + (r() - 0.5) * 16, 0.6 + r() * 0.8, 0.5 + r() * 0.8, 0.6 + r() * 0.8, r() * 6);
+    }
   }
 
   // ---------------------------------------------------------------- per frame
@@ -669,10 +756,27 @@ export class World {
     this.rampMat.color.copy(lerp('ramp'));
     this.moonMat.color.copy(lerp('moon'));
     this.hillMat.color.copy(lerp('hills'));
-    for (const k of ['moonSize', 'moonY', 'stars', 'glow', 'sun']) this.look[k] = num(k);
+    for (const k of ['moonSize', 'moonY', 'stars', 'glow', 'sun', 'earth']) this.look[k] = num(k);
+    this.earthMat.opacity = this.look.earth;
     this.sunMat.color.copy(lerp('moon'));
     this.sunMat.opacity = this.look.sun;
     this.moonMat.opacity = 1 - this.look.sun;
+    this._base = { hemi: this.hemi.intensity, moon: this.moonLight.intensity, fog: fog.color.clone(), far: fog.far };
+    this._dim = -1;
+    this.setDim(this._dimWanted || 0);
+  }
+
+  // Darken the world inside a tunnel (k: 0 outside .. 1 deep inside).
+  setDim(k) {
+    this._dimWanted = k;
+    if (!this._base || Math.abs(k - this._dim) < 0.005) return;
+    this._dim = k;
+    const b = this._base, fog = this.scene.fog;
+    this.hemi.intensity = b.hemi * (1 - 0.72 * k);
+    this.moonLight.intensity = b.moon * (1 - 0.9 * k);
+    fog.color.copy(b.fog).multiplyScalar(1 - 0.85 * k);
+    fog.far = b.far + (220 - b.far) * k; // the tunnel lights stay visible far ahead
+    this.scene.background.copy(fog.color);
   }
 
   // w: holidayWeights(distance)
@@ -697,6 +801,15 @@ export class World {
     this.bats.update(t, this._o, Math.max(0, w.halloween * 1.6 - 0.6) * 0.95, pixelScale);
     this.petals.update(t, this._o, w.dead, pixelScale);
     this.blossoms.update(t, this._o, w.easter, pixelScale);
+    this.jleaves.update(t, this._o, w.jungle, pixelScale);
+    this.dust.update(t, this._o, w.desert, pixelScale);
+    this.moondust.update(t, this._o, w.space, pixelScale);
+    this.earth.visible = this.look.earth > 0.02;
+    if (this.earth.visible) {
+      this.earth.position.set(camera.position.x + 60, camera.position.y + 55, camera.position.z - 220);
+      this.earth.scale.setScalar(70);
+      this.earth.lookAt(camera.position);
+    }
     this.starMat.opacity = this.look.stars;
     this.stars.visible = this.look.stars > 0.02;
   }

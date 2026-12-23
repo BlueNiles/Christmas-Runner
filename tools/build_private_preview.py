@@ -12,17 +12,29 @@ modules=[
  ('props','src/props.js',{'three':'three','three/addons/utils/BufferGeometryUtils.js':'geometry'}),
  ('holidays','src/holidays.js',{}),
  ('missions','src/missions.js',{'./holidays.js':'holidays'}),
- ('world','src/world.js',{'three':'three','./props.js':'props','./holidays.js':'holidays'}),
+ ('areaprops','src/areaprops.js',{'three':'three','./props.js':'props'}),
+ ('world','src/world.js',{'three':'three','./props.js':'props','./areaprops.js':'areaprops','./holidays.js':'holidays'}),
+ ('tunnel','src/tunnel.js',{'three':'three','./holidays.js':'holidays'}),
  ('cruz','src/cruz.js',{'three':'three','./character.js':'character'}),
- ('landmark','src/landmark.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./holidays.js':'holidays'}),
+ ('chloe','src/chloe.js',{'three':'three','./props.js':'props'}),
+ ('landmark','src/landmark.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./holidays.js':'holidays','./chloe.js':'chloe'}),
+ ('perrosit','src/perrosit.js',{'three':'three'}),
+ ('sabotage','src/sabotage.js',{'three':'three'}),
  ('trains','src/trains.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader'}),
  ('skateboard','src/skateboard.js',{'three':'three','./props.js':'props','three/addons/utils/BufferGeometryUtils.js':'geometry'}),
- ('chaser','src/chaser.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader'}),
+ ('spacegear','src/spacegear.js',{'three':'three'}),
+ ('jetpack','src/jetpack.js',{'three':'three'}),
+ ('music','src/music.js',{}),
+ ('chaser','src/chaser.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./spacegear.js':'spacegear'}),
  ('powerup','src/powerup.js',{'three':'three','./skateboard.js':'skateboard'}),
  ('leaderboard','src/leaderboard.js',{}),
  ('outfits','src/outfits.js',{'three':'three','./props.js':'props'}),
+ ('players','src/players.js',{'./leaderboard.js':'leaderboard'}),
+ ('rtdb','src/rtdb.js',{'./leaderboard.js':'leaderboard'}),
+ ('party','src/party.js',{'./rtdb.js':'rtdb','./leaderboard.js':'leaderboard'}),
+ ('ghosts','src/ghosts.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','three/addons/utils/SkeletonUtils.js':'skeleton'}),
  ('bonushouses','src/bonushouses.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./holidays.js':'holidays'}),
- ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./landmark.js':'landmark','./trains.js':'trains','./skateboard.js':'skateboard','./chaser.js':'chaser','./powerup.js':'powerup','./leaderboard.js':'leaderboard','./outfits.js':'outfits','./bonushouses.js':'bonushouses','./holidays.js':'holidays','./missions.js':'missions','./world.js':'world','./props.js':'props','./cruz.js':'cruz'}),
+ ('main','src/main.js',{'three':'three','three/addons/loaders/GLTFLoader.js':'loader','./character.js':'character','./landmark.js':'landmark','./trains.js':'trains','./skateboard.js':'skateboard','./chaser.js':'chaser','./powerup.js':'powerup','./leaderboard.js':'leaderboard','./outfits.js':'outfits','./bonushouses.js':'bonushouses','./players.js':'players','./party.js':'party','./ghosts.js':'ghosts','./holidays.js':'holidays','./missions.js':'missions','./world.js':'world','./props.js':'props','./cruz.js':'cruz','./areaprops.js':'areaprops','./tunnel.js':'tunnel','./spacegear.js':'spacegear','./jetpack.js':'jetpack','./music.js':'music','./perrosit.js':'perrosit','./sabotage.js':'sabotage'}),
 ]
 data=[]
 for name,path,deps in modules:
@@ -30,6 +42,7 @@ for name,path,deps in modules:
 models={'L':base64.b64encode((root/'assets/player.glb').read_bytes()).decode()}
 if (root/'assets/house.glb').exists(): models['House']=base64.b64encode((root/'assets/house.glb').read_bytes()).decode()
 if (root/'assets/hoka.glb').exists(): models['Hoka']=base64.b64encode((root/'assets/hoka.glb').read_bytes()).decode()
+if (root/'assets/maria.glb').exists(): models['Maria']=base64.b64encode((root/'assets/maria.glb').read_bytes()).decode()
 if (root/'assets/perro.glb').exists(): models['Perro']=base64.b64encode((root/'assets/perro.glb').read_bytes()).decode()
 if (root/'assets/miles.glb').exists(): models['Miles']=base64.b64encode((root/'assets/miles.glb').read_bytes()).decode()
 if (root/'assets/cruz.glb').exists(): models['Cruz']=base64.b64encode((root/'assets/cruz.glb').read_bytes()).decode()
@@ -46,7 +59,9 @@ license_text=(root/'LICENSE').read_text()+'\n\n'+(root/'vendor/three/LICENSE').r
 source=source.replace('</head>', '<!--\n'+license_text.replace('--','- -')+'\n-->\n</head>', 1)
 source=re.sub(r'<script type="importmap">.*?</script>','',source,flags=re.S)
 # Replace the server-mode bootstrap with the self-contained module graph.
-source=source[:source.index('  <script type="module">')]+"""<script>
+_i=source.index('  <script type="module">'); _j=source.index('</script>',_i)+len('</script>')
+_tail=source[_j:source.rindex('</body>')]  # markup after the bootstrap (e.g. the welcome card) stays
+source=source[:_i]+_tail+"""<script>
 (async () => {
  const label = document.getElementById('loading');
  const report = err => {label.textContent='Game could not start: '+(err?.message || err);console.error(err);};

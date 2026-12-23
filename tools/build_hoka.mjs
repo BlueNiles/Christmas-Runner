@@ -63,11 +63,15 @@ for (const mesh of root.listMeshes()) for (const prim of mesh.listPrimitives()) 
 console.log('rigid head vertices', rigid, 'slimmed vertices', slim);
 
 // 3. optimise like L: colour texture only at 1024, quantized, unused data removed
-for (const m of root.listMaterials()) m.setNormalTexture(null).setMetallicRoughnessTexture(null).setMetallicFactor(0).setRoughnessFactor(0.85);
-for (const mesh of root.listMeshes()) for (const prim of mesh.listPrimitives()) prim.setAttribute('TANGENT', null);
+// keepMaps: keep the normal (skin/lip/teeth detail) and metal/rough maps, for a less flat look (Maria)
+if (!O.keepMaps) {
+  for (const m of root.listMaterials()) m.setNormalTexture(null).setMetallicRoughnessTexture(null).setMetallicFactor(0).setRoughnessFactor(0.85);
+  for (const mesh of root.listMeshes()) for (const prim of mesh.listPrimitives()) prim.setAttribute('TANGENT', null);
+}
 await doc.transform(
   resample(), prune(), dedup(),
-  textureCompress({ encoder: sharp, targetFormat: 'jpeg', resize: [O.tex, O.tex], quality: 90 }),
+  textureCompress({ encoder: sharp, targetFormat: 'jpeg', resize: [O.tex, O.tex], quality: 90, slots: /^baseColor/ }),
+  ...(O.keepMaps ? [textureCompress({ encoder: sharp, targetFormat: 'jpeg', resize: [O.mapTex || 1024, O.mapTex || 1024], quality: 92, slots: /^(normal|metallicRoughness)/ })] : []),
   quantize({ quantizePosition: 14, quantizeNormal: 10, quantizeTexcoord: 12, quantizeWeight: 8 }),
 );
 await io.write(out, doc);

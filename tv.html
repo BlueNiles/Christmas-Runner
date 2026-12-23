@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Holiday Rush · Party board</title>
+  <link rel="icon" href="assets/icons/icon-192.png" />
+  <style>
+    * { box-sizing: border-box; }
+    #feed { position: fixed; left: 34vw; right: 2vw; bottom: 9vh; text-align: center; pointer-events: none; }
+    #feed .ban { display: inline-block; margin: .6vh auto; padding: 1.2vh 3vh; border-radius: 3vh; background: #ffd23f; color: #2a1a00; font-weight: 900; font-size: 5vh;
+      box-shadow: 0 1vh 3vh #0008; animation: banin .35s ease-out; }
+    #feed .ban.miss { background: #9fd8ff; }
+    @keyframes banin { from { transform: scale(.4) translateY(4vh); opacity: 0; } to { transform: none; opacity: 1; } }
+    html, body { margin: 0; height: 100%; background: #0d0a1f; color: #fff; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+    body { background: radial-gradient(90% 70% at 30% 0%, #4b2a8a 0%, transparent 60%), radial-gradient(80% 60% at 100% 100%, #7a1f4f 0%, transparent 60%), #0d0a1f; }
+    .wrap { display: flex; height: 100vh; padding: 3vh 3vw; gap: 3vw; }
+    .side { width: 30vw; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; text-align: center; }
+    .title { font-style: italic; font-weight: 900; font-size: 6.2vh; line-height: .95; color: #ffd23f; text-shadow: 0 .6vh 0 #e2541b; }
+    .qr { background: #fff; padding: 1.6vh; border-radius: 2vh; width: 30vh; height: 30vh; }
+    .qr svg, .qr img { width: 100%; height: 100%; display: block; }
+    .scan { font-size: 2.6vh; font-weight: 800; }
+    .code { font-size: 3vh; font-weight: 800; opacity: .9; }
+    .code b { display: block; font-size: 11vh; letter-spacing: .12em; color: #ffd23f; line-height: 1; margin-top: .6vh; }
+    .url { font-size: 2vh; opacity: .7; word-break: break-all; }
+    .main { flex: 1; display: flex; flex-direction: column; gap: 2vh; min-width: 0; }
+    h2 { margin: 0; font-size: 4.6vh; font-weight: 900; }
+    .sub { font-size: 2.6vh; opacity: .85; margin: 0; }
+    .players { display: flex; flex-wrap: wrap; gap: 2vh; }
+    .pl { width: 14vh; text-align: center; font-weight: 800; font-size: 2.3vh; }
+    .pl img { width: 11vh; height: 11vh; border-radius: 50%; object-fit: cover; background: #ffffff22; border: .5vh solid #ffffff40; display: block; margin: 0 auto .8vh; }
+    .btns { display: flex; gap: 2vw; flex-wrap: wrap; }
+    button { font: 900 3vh system-ui, sans-serif; padding: 2vh 3vw; border-radius: 99vh; border: 0; cursor: pointer; color: #0b3b20; background: #3fd17a; box-shadow: 0 .7vh 0 #23935a; }
+    button.alt { background: #ffd23f; color: #3b2400; box-shadow: 0 .7vh 0 #c99a10; }
+    button.ghost { background: #ffffff22; color: #fff; box-shadow: none; font-size: 2.2vh; padding: 1.2vh 2vw; }
+    button:focus { outline: .6vh solid #fff; outline-offset: .5vh; }
+    .rows { display: flex; flex-direction: column; gap: 1.2vh; }
+    .row { display: flex; align-items: center; gap: 1.6vw; background: #ffffff14; border-radius: 1.6vh; padding: 1vh 1.4vw; font-size: 3vh; font-weight: 800; }
+    .row.first { background: linear-gradient(90deg, #8a6a12, #4a3a10); }
+    .row.out { opacity: .5; }
+    .row img { width: 6.5vh; height: 6.5vh; border-radius: 50%; object-fit: cover; background: #ffffff22; }
+    .row .rk { width: 4vh; text-align: center; color: #ffd23f; }
+    .row .nm { width: 22vh; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .row .bar { flex: 1; height: 2.4vh; background: #ffffff18; border-radius: 99vh; overflow: hidden; }
+    .row .bar i { display: block; height: 100%; background: linear-gradient(90deg, #3fd17a, #ffd23f); border-radius: 99vh; transition: width .25s linear; }
+    .row .m { width: 14vh; text-align: right; }
+    .big { font-style: italic; font-weight: 900; font-size: 34vh; line-height: 1; color: #ffd23f; text-shadow: 0 1.4vh 0 #e2541b; text-align: center; margin-top: 8vh; }
+    .clock { font-size: 6vh; font-weight: 900; }
+    .podium { display: flex; align-items: flex-end; justify-content: center; gap: 2vw; margin: 2vh 0; }
+    .pod { text-align: center; font-weight: 900; font-size: 3vh; }
+    .pod img { width: 16vh; height: 16vh; border-radius: 50%; object-fit: cover; border: .7vh solid #ffd23f; background: #ffffff22; display: block; margin: 0 auto 1vh; }
+    .pod .step { margin-top: 1vh; border-radius: 1.4vh 1.4vh 0 0; background: #ffffff22; width: 22vh; display: flex; align-items: center; justify-content: center; font-size: 6vh; color: #ffd23f; }
+    .pod.p1 .step { height: 22vh; background: #ffd23f40; } .pod.p2 .step { height: 15vh; } .pod.p3 .step { height: 10vh; }
+    .pod.p2 img, .pod.p3 img { width: 12vh; height: 12vh; border-color: #ffffff80; }
+    .hidden { display: none !important; }
+    .status { position: fixed; bottom: 1.4vh; right: 2vw; font-size: 1.8vh; opacity: .6; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="side">
+      <div class="title">HOLIDAY<br>RUSH</div>
+      <div class="qr" id="qr"></div>
+      <div class="scan">Scan with your phone camera to join</div>
+      <div class="code">or open the game, tap <i>Play Together</i>, and enter<b id="code">····</b></div>
+      <div class="url" id="url"></div>
+    </div>
+    <div class="main">
+      <div id="v-lobby">
+        <h2>Who's here</h2>
+        <p class="sub" id="lobby-hint">Waiting for players to join…</p>
+        <div class="players" id="players" style="margin:2vh 0"></div>
+        <div class="btns">
+          <button id="start-timed">&#9201; Start timed race (3 min)</button>
+          <button class="alt" id="start-last">&#127942; Start last one standing</button>
+          <button class="ghost" id="items-tog">&#127873; Throwing items: ON</button>
+        </div>
+        <h2 style="margin-top:3vh;font-size:3.4vh" id="board-h">Tonight's best</h2>
+        <div class="rows" id="board"></div>
+      </div>
+      <div id="v-count" class="hidden">
+        <h2 id="count-mode">Timed race</h2>
+        <div class="big" id="count-n">3</div>
+      </div>
+      <div id="v-race" class="hidden">
+        <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 id="race-mode">Timed race</h2><div class="clock" id="race-clock">3:00</div></div>
+        <div class="rows" id="race-rows" style="margin-top:2vh"></div>
+        <div id="feed"></div>
+      </div>
+      <div id="v-done" class="hidden">
+        <h2 id="done-title">Race over!</h2>
+        <div class="podium" id="podium"></div>
+        <div class="rows" id="done-rows"></div>
+        <div class="btns" style="margin-top:2vh">
+          <button id="again-timed">&#9201; Next: timed race</button>
+          <button class="alt" id="again-last">&#127942; Next: last one standing</button>
+          <button class="ghost" id="to-lobby">Back to the lobby</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="status" id="status">Connecting…</div>
+  <script src="vendor/qrcode/qrcode.js"></script>
+  <script src="tv.js"></script>
+</body>
+</html>

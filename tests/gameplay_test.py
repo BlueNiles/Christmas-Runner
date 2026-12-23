@@ -88,10 +88,10 @@ with sync_playwright() as p:
     pg.evaluate('__game.invincible = false')
 
     # 7. holidays in calendar order, blending at the end of each, then a new year
-    seasons = pg.evaluate("[0, 640, 700, 1100, 1900, 2700, 3500, 4100].map(d => (__game.testSeason(d), __game.season))")
+    seasons = pg.evaluate("[0, 640, 700, 1100, 1900, 2700, 3500, 4100, 4900, 5700, 6500].map(d => (__game.testSeason(d), __game.season))")
     names = [s_['name'] for s_ in seasons]
-    check('Halloween → Day of the Dead → Thanksgiving → Christmas → Easter → Halloween',
-          names == ['Halloween', 'Halloween', 'Day of the Dead', 'Day of the Dead', 'Thanksgiving', 'Christmas', 'Easter', 'Halloween']
+    check('Halloween → Day of the Dead → Thanksgiving → Christmas → Easter → Jungle → Desert → Space → Halloween',
+          names == ['Halloween', 'Halloween', 'Day of the Dead', 'Day of the Dead', 'Thanksgiving', 'Christmas', 'Easter', 'The Jungle', 'The Desert', 'Space', 'Halloween']
           and 0 < seasons[1]['blend'] < 0.5 < seasons[2]['blend'] < 1 and seasons[5]['mix'] == 1 and seasons[2]['holiday'] == 'dead', names)
 
     # 7b. the family house stands at the end of every holiday; the runner runs in and
@@ -155,9 +155,13 @@ with sync_playwright() as p:
 
     # 7e0. Perro: a stumble brings him running, a second one and he catches you
     if CHAR != 'Perro':
-        pg.evaluate("__game.invincible = false; __game.start()"); time.sleep(0.3)
-        pg.evaluate("__game.teleport(60, true)"); time.sleep(0.3)
-        pg.evaluate("__game.testStumble()"); time.sleep(1.2)
+        # wait until the run has really started and the runner is on the ground (slow
+        # machines take longer, and the course can put the runner on a train roof)
+        pg.evaluate("__game.invincible = false; __game.start()"); pg.wait_for_function("__game.G.state === 'playing'", timeout=20000)
+        pg.evaluate("__game.teleport(60, true)"); pg.wait_for_function("__game.G.state === 'playing' && __game.G.grounded && __game.G.py < 0.05", timeout=20000)
+        pg.evaluate("__game.testStumble()")
+        try: pg.wait_for_function("__game.chaser.phase === 'chase' && __game.chaser.visible && (__game.chaser.pos[2] - __game.G.pz) < 4", timeout=6000)
+        except Exception: pass
         c1 = pg.evaluate("[__game.chaser.phase, __game.chaser.visible, __game.chaser.pos[2] - __game.G.pz]")
         check('a stumble brings Perro running up behind you', c1[0] == 'chase' and c1[1] and 0 < c1[2] < 4, c1)
         pg.evaluate("__game.testStumble()")
@@ -166,14 +170,21 @@ with sync_playwright() as p:
         pg.evaluate("__game.quitToMenu()"); time.sleep(0.3)
 
     # 7e1. skateboard power-up: grab it, ride, and the board takes one crash
-    pg.evaluate("__game.invincible = false; __game.start()"); time.sleep(0.3)
-    pg.evaluate("__game.teleport(60, true)"); time.sleep(0.2)
-    pg.evaluate("__game.testPickup(__game.G.lane, 12)"); time.sleep(1.2)
+    pg.evaluate("__game.invincible = false; __game.start()"); pg.wait_for_function("__game.G.state === 'playing'", timeout=20000)
+    pg.evaluate("__game.teleport(60, true)"); pg.wait_for_function("__game.G.state === 'playing' && __game.G.grounded && __game.G.py < 0.05", timeout=20000)
+    pg.evaluate("__game.testPickup(__game.G.lane, 12)")
+    try: pg.wait_for_function("__game.ride.time > 5", timeout=6000)
+    except Exception: pass
     r1 = pg.evaluate("__game.ride")
     check('grabbing the skateboard starts a ride', r1['time'] > 5, r1)
-    pg.evaluate("__game.testSpawn('low', __game.G.lane, 8)"); time.sleep(1.0)
+    pg.wait_for_function("__game.G.state === 'playing' && __game.G.grounded && __game.G.py < 0.05", timeout=20000)
+    pg.evaluate("__game.testSpawn('low', __game.G.lane, 8)")
+    try: pg.wait_for_function("__game.ride.time <= 0", timeout=6000)
+    except Exception: pass
+    time.sleep(0.2)
     r2 = pg.evaluate("[__game.G.state, __game.ride]")
     check('the board breaks instead of you on a crash', r2[0] == 'playing' and r2[1]['time'] <= 0, r2)
+    pg.wait_for_function("__game.G.safe <= 0", timeout=10000); pg.wait_for_function("__game.G.state === 'playing' && __game.G.grounded && __game.G.py < 0.05", timeout=20000)
     pg.evaluate("__game.testSpawn('low', __game.G.lane, 10)")
     pg.wait_for_function("__game.G.state === 'over'", timeout=30000)
     check('without the board the next crash ends the run', True)
@@ -182,7 +193,7 @@ with sync_playwright() as p:
     # 7e. missions screen from the menu
     pg.click('#missions-btn', force=True); time.sleep(0.3)
     ms = pg.evaluate("[!document.getElementById('missions').classList.contains('hidden'), document.querySelectorAll('#missions .m-daily .mission').length, document.querySelectorAll('#missions .m-holiday').length, __game.G.state]")
-    check('missions screen opens from the menu without starting a run', ms[0] and ms[1] == 3 and ms[2] == 5 and ms[3] == 'menu', ms)
+    check('missions screen opens from the menu without starting a run', ms[0] and ms[1] == 3 and ms[2] == 8 and ms[3] == 'menu', ms)
     pg.click('#missions-close', force=True); time.sleep(0.3)
     check('missions screen closes back to the menu', pg.evaluate("document.getElementById('missions').classList.contains('hidden') && __game.G.state === 'menu'"))
 
@@ -205,8 +216,17 @@ with sync_playwright() as p:
     late = samples[len(samples)//2:]
     check('reached Christmas and Easter during long run', any(s_['season'] == 'Christmas' for s_ in samples) and any(s_['season'] == 'Easter' for s_ in samples), [s_['season'] for s_ in samples])
     check('no page errors', not errors, errors)
-    check('GPU geometries stable (no leak)', max(s_['geometries'] for s_ in late) - min(s_['geometries'] for s_ in late) <= 4)
-    check('textures stable (no leak)', len({s_['textures'] for s_ in late}) == 1)
+    # each new holiday/area uploads its own models once; after that the counts must hold still:
+    # go round the places already visited again and compare
+    pg.evaluate("__game.invincible = true")
+    last = []
+    for d in [400, 2800, 4300, 1200, 3600, 4600]:
+        if pg.evaluate("__game.G.state") != 'playing': pg.evaluate("__game.start()")
+        pg.evaluate(f"__game.teleport({d})"); time.sleep(LONG / 20)
+        last.append(pg.evaluate('__game.performance'))
+    last = last[2:]
+    check('GPU geometries stable (no leak)', max(s_['geometries'] for s_ in last) - min(s_['geometries'] for s_ in last) <= 4, [s_['geometries'] for s_ in samples])
+    check('textures stable (no leak)', len({s_['textures'] for s_ in last}) == 1, [s_['textures'] for s_ in samples])
     check('obstacle count bounded', max(s_['obs'] for s_ in samples) < 40)
     check('candy slots never exhausted', min(min(s_['freeCandy'], s_['freeCanes']) for s_ in samples) > 20)
     check('draw calls under 110', max(s_['drawCalls'] for s_ in samples) < 110, max(s_['drawCalls'] for s_ in samples))
