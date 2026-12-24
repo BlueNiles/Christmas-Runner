@@ -1565,9 +1565,20 @@ function renderLobby() {
   const players = Object.entries(room.players || {});
   document.getElementById('pt-players').innerHTML = players.map(([uid, p]) =>
     `<div class="pt-player${uid === party.uid ? ' me' : ''}"><img src="${portraitURL(p.runner)}" alt="">${escHTML(p.name)}</div>`).join('') || '<p class="subtitle pt-small">Waiting for players…</p>';
-  const running = (meta.state === 'countdown') && party.serverNow() < meta.startAt + (meta.secs || 180) * 1000;
+  // A race counts as running only until its time is up, and not once my own run in it is over.
+  const endsAt = (meta.startAt || 0) + (meta.secs || 180) * 1000;
+  // ...or once every runner in it has finished (or their phone stopped sending for 15 s)
+  const now = party.serverNow(), list = meta.raceNo ? standings(room, meta.raceNo, meta.mode || 'timed') : [];
+  const allDone = list.length > 0 && list.every((x) => x.done || now - ((room.live?.[x.uid]?.t) || 0) > 15000);
+  const running = meta.state === 'countdown' && now < endsAt && !allDone;
+  if (meta.state === 'countdown' && meta.raceNo && !running) party.markDone();
   ptLobby.querySelector('.pt-start').style.display = running ? 'none' : '';
-  if (running) document.getElementById('pt-status').textContent = 'A race is running. You can join the next one!';
+  const st = document.getElementById('pt-status');
+  if (running) st.textContent = 'A race is running. You can join the next one!';
+  else if (st.textContent.startsWith('A race is running')) st.textContent = '';
+  // look again when the race's time runs out, so the start buttons come back by themselves
+  clearTimeout(renderLobby.t);
+  if (running) renderLobby.t = setTimeout(() => { if (!partyEl.classList.contains('hidden')) renderLobby(); }, Math.max(500, endsAt - party.serverNow() + 300));
   const board = Object.values(room.board || {}).sort((a, b) => b.best - a.best).slice(0, 8);
   document.getElementById('pt-board-h').style.display = board.length ? '' : 'none';
   document.getElementById('pt-board').innerHTML = board.map((r, i) => `<div class="sc-row${i === 0 ? ' first' : ''}"><div class="sc-rank">${i === 0 ? '&#128081;' : i + 1}</div><img src="${portraitURL(r.runner)}" alt=""><div class="sc-name">${escHTML(r.name)}<small>${r.wins ? r.wins + ' win' + (r.wins > 1 ? 's' : '') + ' · ' : ''}${r.races} race${r.races > 1 ? 's' : ''}</small></div><div class="sc-score">${r.best}</div></div>`).join('');
@@ -1577,6 +1588,12 @@ function onRoomChange(room) {
   if (!meta) return;
   if (race.on && race.started && !race.ended) sabIncoming(room);
   if (!partyEl.classList.contains('hidden')) renderLobby();
+  // a new race while this phone still shows the last race's results: leave them and join in
+  if (meta.state === 'countdown' && meta.raceNo !== race.raceNo && party.serverNow() < meta.startAt - 500 && race.on && race.ended) {
+    raceRes.classList.add('hidden');
+    race.on = false; raceSetup.seed = null;
+    G.state = 'over'; quitToMenu();
+  }
   // a new race: everyone in the room counts down together (unless it has already started)
   if (meta.state === 'countdown' && meta.raceNo !== race.raceNo && party.serverNow() < meta.startAt - 500 && !race.on && G.state === 'menu') beginCountdown(meta);
   if (race.on && race.ended) renderResults();
