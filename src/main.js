@@ -593,7 +593,7 @@ function loadCharacter(id) {
         finishModelLoad('fallback');
       }
     },
-    (event) => { if (modelStatus === 'loading' && event.lengthComputable && event.total) loadLabel.textContent = `Loading ${label}… ` + Math.round(event.loaded / event.total * 100) + '%'; },
+    undefined, // no percentage: the server sends the file compressed, so the browser's count can pass 100%
     (error) => { console.error('Runner model load failed:', error); if (!glb) runner.body.visible = true; finishModelLoad('fallback'); }
   );
 }
