@@ -41,6 +41,7 @@ const CONFIG = {
     Hoka: { name: 'Hoka', url: globalThis.__runnerPrivateModels?.Hoka || 'assets/hoka.glb' },
     Maria: { name: 'Maria', url: globalThis.__runnerPrivateModels?.Maria || 'assets/maria.glb' },
     Lupe: { name: 'Lupe', url: globalThis.__runnerPrivateModels?.Lupe || 'assets/lupe.glb', height: 1.82 },
+    Pillo: { name: 'Pillo', url: globalThis.__runnerPrivateModels?.Pillo || 'assets/pillo.glb', height: 1.8 },
     // Perro the chihuahua: shorter than the people (a cartoon-big chihuahua so he's easy to see)
     Perro: { name: 'Perro', url: globalThis.__runnerPrivateModels?.Perro || 'assets/perro.glb', height: 1.3, touch: /(Leg|Hips|Spine|Head)$/ },
   },
