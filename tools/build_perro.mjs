@@ -24,7 +24,9 @@ const scene = root.listScenes()[0];
 // ---------------------------------------------------------------- 1. one clean mesh
 await MeshoptSimplifier.ready;
 await doc.transform(flatten(), join(), weld(), prune());
-for (const m of root.listMaterials()) m.setNormalTexture(null).setMetallicRoughnessTexture(null).setOcclusionTexture(null).setMetallicFactor(0).setRoughnessFactor(0.85);
+// keepMaps: keep the normal (fur detail) and metal/rough maps instead of a flat look
+if (!O.keepMaps) for (const m of root.listMaterials()) m.setNormalTexture(null).setMetallicRoughnessTexture(null).setOcclusionTexture(null).setMetallicFactor(0).setRoughnessFactor(0.85);
+else for (const m of root.listMaterials()) m.setOcclusionTexture(null);
 let meshNode = root.listNodes().find((n) => n.getMesh());
 const prim = meshNode.getMesh().listPrimitives()[0];
 for (const s of prim.listSemantics()) if (!['POSITION', 'NORMAL', 'TEXCOORD_0'].includes(s)) prim.setAttribute(s, null);
@@ -272,7 +274,8 @@ makeClip('Slide', 1.0, (t) => {
 // ---------------------------------------------------------------- 6. optimise
 await doc.transform(
   prune(), dedup(),
-  textureCompress({ encoder: sharp, targetFormat: 'jpeg', resize: [O.tex, O.tex], quality: 88 }),
+  textureCompress({ encoder: sharp, targetFormat: 'jpeg', resize: [O.tex, O.tex], quality: 88, slots: /^baseColor/ }),
+  ...(O.keepMaps ? [textureCompress({ encoder: sharp, targetFormat: 'jpeg', resize: [O.mapTex || 1024, O.mapTex || 1024], quality: 92, slots: /^(normal|metallicRoughness)/ })] : []),
   quantize({ quantizePosition: 14, quantizeNormal: 10, quantizeTexcoord: 12, quantizeWeight: 8 }),
 );
 await io.write(out, doc);
