@@ -822,6 +822,7 @@ function renderStartPicker() {
       `<span class="sh-i">${open ? icons[i] : '\u{1F512}'}</span><span class="sh-n">${(h.short || h.name).replace('Day of the Dead', 'Day of the Dead').replace('Thanksgiving', 'Thanks-giving')}</span></button>`;
   }).join('');
   document.getElementById('start-wrap')?.classList.toggle('hidden', startPick.reached.size < 2);
+  requestAnimationFrame(() => { updateShArrows?.(); showSelectedPlace?.(); });
 }
 document.getElementById('start-holiday')?.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -832,6 +833,33 @@ document.getElementById('start-holiday')?.addEventListener('click', (e) => {
   renderStartPicker();
 });
 document.getElementById('start-holiday')?.addEventListener('pointerdown', (e) => e.stopPropagation());
+// The places row scrolls sideways like the runners when it doesn't fit; arrows show when there's more.
+const shRow = document.getElementById('start-holiday'), shWrap = document.getElementById('sh-wrap');
+const shPrev = document.getElementById('sh-prev'), shNext = document.getElementById('sh-next');
+function updateShArrows() {
+  if (!shRow) return;
+  const fits = shRow.scrollWidth <= shRow.clientWidth + 2;
+  shWrap.classList.toggle('fits', fits);
+  shPrev.disabled = shRow.scrollLeft < 4;
+  shNext.disabled = shRow.scrollLeft + shRow.clientWidth > shRow.scrollWidth - 4;
+}
+function showSelectedPlace() {
+  const sel = shRow?.querySelector('.sh.on');
+  if (!sel || shWrap.classList.contains('fits')) return;
+  const l = sel.offsetLeft - shRow.offsetLeft, r = l + sel.offsetWidth;
+  if (l < shRow.scrollLeft) shRow.scrollLeft = l;
+  else if (r > shRow.scrollLeft + shRow.clientWidth) shRow.scrollLeft = r - shRow.clientWidth;
+}
+if (shRow) {
+  for (const [b, d] of [[shPrev, -1], [shNext, 1]]) {
+    b.addEventListener('pointerdown', (e) => e.stopPropagation());
+    b.addEventListener('click', (e) => { e.stopPropagation(); shRow.scrollBy({ left: d * shRow.clientWidth * 0.6, behavior: 'smooth' }); });
+  }
+  shRow.addEventListener('scroll', updateShArrows, { passive: true });
+  shRow.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+  shRow.addEventListener('touchmove', (e) => e.stopPropagation(), { passive: true });
+  addEventListener('resize', updateShArrows);
+}
 renderStartPicker();
 
 function resetGame() {
@@ -1501,7 +1529,7 @@ const ROOM_KEY = 'holidayRushRoom';
 
 function showPartyView(inRoom) {
   ptJoin.classList.toggle('hidden', inRoom); ptLobby.classList.toggle('hidden', !inRoom);
-  document.getElementById('pt-leave').textContent = inRoom ? 'Leave the room' : 'Back';
+  document.getElementById('pt-leave').textContent = inRoom ? 'Leave the room' : 'Back to the main menu';
 }
 function openParty(e, code) {
   e?.stopPropagation?.();
@@ -1657,7 +1685,21 @@ document.getElementById('pt-make').addEventListener('click', async (e) => {
   const why = document.getElementById('pt-why'); why.textContent = 'Making a room…';
   try { const code = await PartyClient.create({ host: 'phone' }); await joinRoom(code); } catch (err) { why.textContent = err.message; }
 });
-document.getElementById('pt-leave').addEventListener('click', async (e) => { e.stopPropagation(); if (party.code) await leaveRoom(); else closeParty(); });
+// Leaving goes straight back to the main page (one tap), from the room, the join screen or the race results.
+async function partyToMenu(e) {
+  e?.stopPropagation?.();
+  if (party.code) { try { await leaveRoom(); } catch { /* offline: still go back */ } }
+  closeParty();
+}
+document.getElementById('pt-leave').addEventListener('click', partyToMenu);
+document.getElementById('pt-home').addEventListener('click', partyToMenu);
+document.getElementById('rr-home').addEventListener('click', async (e) => {
+  e.stopPropagation();
+  raceRes.classList.add('hidden');
+  race.on = false; raceSetup.seed = null;
+  G.state = 'over'; quitToMenu();
+  await partyToMenu();
+});
 document.getElementById('pt-items')?.addEventListener('click', (e) => {
   e.stopPropagation();
   if (party.code) party.setItems(party.meta?.items === false).catch(() => toast(toastEl, { text: 'Could not change it. Check the internet.' }));
