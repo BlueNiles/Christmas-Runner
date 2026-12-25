@@ -45,6 +45,7 @@ const CONFIG = {
     Hannia: { name: 'Hannia', url: globalThis.__runnerPrivateModels?.Hannia || 'assets/hannia.glb' },
     Rico: { name: 'Rico Pancho', url: globalThis.__runnerPrivateModels?.Rico || 'assets/rico.glb', height: 1.82 },
     Nicole: { name: 'Nicole', url: globalThis.__runnerPrivateModels?.Nicole || 'assets/nicole.glb' },
+    Isaiah: { name: 'Isaiah', url: globalThis.__runnerPrivateModels?.Isaiah || 'assets/isaiah.glb', height: 1.82 },
     // Perro the chihuahua: shorter than the people (a cartoon-big chihuahua so he's easy to see)
     Perro: { name: 'Perro', url: globalThis.__runnerPrivateModels?.Perro || 'assets/perro.glb', height: 1.3, touch: /(Leg|Hips|Spine|Head)$/ },
   },
