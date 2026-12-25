@@ -271,6 +271,7 @@
     #race-count-n { font: italic 900 clamp(120px, 40vw, 260px)/1 system-ui, sans-serif; text-shadow: 0 10px 0 #e2541b, 0 20px 40px #000a; }
     #race-count small { font: 800 20px system-ui, sans-serif; color: #fff; margin-top: 16px; }
     #race-res { z-index: 5; justify-content: flex-start; overflow-y: auto; padding-top: max(40px, env(safe-area-inset-top)); }
+    #race-res.yard { background: linear-gradient(180deg, rgba(20,30,70,.6), rgba(20,30,70,.25) 50%, rgba(0,0,0,0) 62%); } /* keep the family yard in view */
     .sc-row .sc-out { opacity: .5; }
     #woof { position: fixed; z-index: 4; pointer-events: none; transform: translate(-50%, -100%); opacity: 0;
       font: 900 italic 18px system-ui, sans-serif; color: #3b2400; background: #fff6dc; border: 2px solid #3b2400; border-radius: 14px; padding: 3px 10px; }
@@ -433,7 +434,7 @@
       <p class="subtitle pt-small" id="pt-status"></p>
       <div class="pt-players" id="pt-players"></div>
       <div class="pt-start">
-        <button class="btn small" data-mode="timed">&#9201; Timed race (3 min)</button>
+        <button class="btn small" data-mode="timed">&#127968; Race home</button>
         <button class="btn small secondary" data-mode="last">&#127942; Last one standing</button>
       </div>
       <button class="btn small" id="pt-items" title="Mystery boxes on the track give items to throw at the runner ahead">&#127873; Throwing items: ON</button>

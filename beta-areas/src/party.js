@@ -12,7 +12,7 @@ import * as DB from './rtdb.js';
 import { idToken } from './leaderboard.js';
 
 export const MODES = {
-  timed: { label: 'Timed race', secs: 180, blurb: 'Run as far as you can in 3 minutes. A crash costs you a few seconds.' },
+  timed: { label: 'Race home', secs: 300, blurb: 'Race through every holiday to the family house. First one home wins! A crash costs you a few seconds.' },
   last: { label: 'Last one standing', secs: 600, blurb: 'One crash and you are out. The last runner going wins.' },
 };
 const LIVE_EVERY = 0.2; // seconds between position updates
@@ -151,6 +151,6 @@ export function standings(room, raceNo, mode) {
     out: x.result ? !x.result.alive : false, outAt: x.result?.outAt || 0, done: !!x.result,
   }));
   if (mode === 'last') list.sort((a, b) => (a.out - b.out) || (b.outAt - a.outAt) || (b.d - a.d));
-  else list.sort((a, b) => b.d - a.d);
+  else list.sort((a, b) => (b.d - a.d) || (a.outAt - b.outAt)); // race home: everyone home has the same d, first one in wins
   return list;
 }

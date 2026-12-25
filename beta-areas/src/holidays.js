@@ -37,8 +37,11 @@ const clamp01 = (v) => Math.min(1, Math.max(0, v));
 
 // Where in the year a distance falls: the holiday index n (keeps counting past
 // Easter), the current and next holiday ids, and how far the blend has gone.
+// A race home stays in its last holiday right up to the finish (the street doesn't start
+// turning into the next one): SEASON.cap holds every distance past it at that point.
+export const SEASON = { cap: Infinity };
 export function holidayAt(distance) {
-  const d = Math.max(0, distance), L = HOLIDAY.length;
+  const d = Math.min(SEASON.cap, Math.max(0, distance)), L = HOLIDAY.length;
   const n = Math.floor(d / L), off = d - n * L;
   const cur = HOLIDAYS[n % HOLIDAYS.length], next = HOLIDAYS[(n + 1) % HOLIDAYS.length];
   // a tunnel switches straight over (out of sight); the house way blends gradually
@@ -62,6 +65,11 @@ export function holidayPick(distance, r = Math.random()) {
 export const holidayIndex = (id) => HOLIDAY_IDS.indexOf(id);
 // Distance of the house (or tunnel middle) at the end of segment n (0 = end of the first Halloween).
 export const houseDistance = (n) => n * HOLIDAY.length + HOLIDAY.houseAt;
+// Play Together "Race home": through the holidays in calendar order, finishing at the family
+// house at the end of the last holiday before Easter (Easter is skipped in races for now).
+export const RACE_HOME_SLOT = HOLIDAYS.findIndex((h) => h.id === 'easter') - 1;
+export const RACE_HOME_D = houseDistance(RACE_HOME_SLOT);
+export const RACE_SEASON_CAP = RACE_HOME_SLOT * HOLIDAY.length + HOLIDAY.blendStart - 1;
 // The tunnel nearest distance d, if there is one close by: {n, at, start, end}.
 export function tunnelNear(d) {
   const n = Math.max(0, Math.round((d - HOLIDAY.houseAt) / HOLIDAY.length));

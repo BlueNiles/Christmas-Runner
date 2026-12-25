@@ -167,7 +167,7 @@ export class Landmark {
 
   // Where a chasing character should appear: just outside the doorway, facing out.
   // Chloe's grave is in the yard of the house that leads into Day of the Dead
-  get hasChloe() { return slotHasHouse(this.slot) && HOLIDAYS[(this.slot + 1) % HOLIDAYS.length].id === 'dead'; }
+  get hasChloe() { return slotHasHouse(this.slot) && (this.forceChloe || HOLIDAYS[(this.slot + 1) % HOLIDAYS.length].id === 'dead'); }
   chloeSpots() {
     if (!this.ready || !this.hasChloe) return null;
     this.root.updateMatrixWorld(true);

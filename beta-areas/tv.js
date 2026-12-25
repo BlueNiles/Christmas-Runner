@@ -9,7 +9,7 @@
   var DB = TEST ? TEST + '/db' : 'https://holiday-rush-8d942-default-rtdb.firebaseio.com';
   var SIGNUP = TEST ? TEST + '/signUp' : 'https://identitytoolkit.googleapis.com/v1/accounts:signUp';
   var REFRESH = TEST ? TEST + '/token' : 'https://securetoken.googleapis.com/v1/token';
-  var MODES = { timed: { label: 'Timed race', secs: 180 }, last: { label: 'Last one standing', secs: 600 } };
+  var MODES = { timed: { label: 'Race home', secs: 300 }, last: { label: 'Last one standing', secs: 600 } };
   var LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
   var PORTRAITS = ['L', 'Cruz', 'Miles', 'Hoka', 'Perro'];
 
@@ -80,7 +80,7 @@
     return call('GET', 'rooms/' + c + '/meta').then(function (m) {
       if (m && Date.now() - (m.created || 0) < 12 * 3600e3 && tries < 6) return makeRoom(tries + 1);
       return token().then(function (a) {
-        return call('PUT', 'rooms/' + c + '/meta', { state: 'lobby', created: SV, host: 'tv:' + a.uid, mode: 'timed', secs: 180, raceNo: 0 });
+        return call('PUT', 'rooms/' + c + '/meta', { state: 'lobby', created: SV, host: 'tv:' + a.uid, mode: 'timed', secs: 300, raceNo: 0 });
       }).then(function () { return c; });
     });
   }
@@ -129,7 +129,7 @@
   function standings(raceNo, mode) {
     var list = racers(raceNo);
     if (mode === 'last') list.sort(function (a, b) { return (a.out - b.out) || (b.outAt - a.outAt) || (b.d - a.d); });
-    else list.sort(function (a, b) { return b.d - a.d; });
+    else list.sort(function (a, b) { return (b.d - a.d) || (a.outAt - b.outAt); });
     return list;
   }
 
