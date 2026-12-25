@@ -46,6 +46,7 @@ const CONFIG = {
     Rico: { name: 'Rico Pancho', url: globalThis.__runnerPrivateModels?.Rico || 'assets/rico.glb', height: 1.82 },
     Nicole: { name: 'Nicole', url: globalThis.__runnerPrivateModels?.Nicole || 'assets/nicole.glb' },
     Isaiah: { name: 'Isaiah', url: globalThis.__runnerPrivateModels?.Isaiah || 'assets/isaiah.glb', height: 1.82 },
+    Abel: { name: 'Abel', url: globalThis.__runnerPrivateModels?.Abel || 'assets/abel.glb', height: 1.8 },
     // Perro the chihuahua: shorter than the people (a cartoon-big chihuahua so he's easy to see)
     Perro: { name: 'Perro', url: globalThis.__runnerPrivateModels?.Perro || 'assets/perro.glb', height: 1.3, touch: /(Leg|Hips|Spine|Head)$/ },
   },
@@ -533,13 +534,15 @@ function loadCharacter(id) {
         if (sit) { actions.sit = mixer.clipAction(sit); actions.sit.setLoop(THREE.LoopOnce, 1); actions.sit.clampWhenFinished = true; }
       }
       const runClip = find('run', 'sprint', 'jog', 'walk') || clips[0];
-      const jumpClip = find('jump');
+      const isCheer = (cl) => /cheer|celebrat|victory|happy/i.test(cl.name);
+      const jumpClip = clips.find((cl) => /jump/i.test(cl.name) && !isCheer(cl));
       const idleClip = find('idle');
       const rollClip = find('roll', 'slide', 'crouch');
-      const cheerClip = find('cheer', 'celebrat', 'victory');
+      let cheerClip = clips.find(isCheer);
       if (cheerClip) {
+        if (cheerClip.duration > 6.5) { cheerClip = cheerClip.clone(); cheerClip.duration = 6.5; cheerClip.trim(); } // long routines: just the lively part
         actions.cheer = mixer.clipAction(cheerClip);
-        actions.cheer.setLoop(THREE.LoopRepeat, 2); // cheer twice, then hold
+        actions.cheer.setLoop(THREE.LoopRepeat, cheerClip.duration > 3 ? 1 : 2); // short cheers twice, then hold
         actions.cheer.clampWhenFinished = true;
       }
       if (runClip) actions.run = mixer.clipAction(runClip);
@@ -592,7 +595,8 @@ function loadCharacter(id) {
         return m;
       };
       const sole = 0;
-      const rec = { id, pivot, model, mixer, actions, current: initial || null, feet, sole, footMinY };
+      const runRate = runClip ? Math.min(1, 0.633 / runClip.duration) : 1; // a quicker sprint cycle is slowed to the usual stride
+      const rec = { id, pivot, model, mixer, actions, current: initial || null, feet, sole, footMinY, runRate };
       if (id === 'Perro') { pivot.updateMatrixWorld(true); rec.gear = addSpaceGear(model); }
       characterCache.set(id, rec);
       characterExtras(id, rec);
@@ -702,7 +706,7 @@ let cheerUntil = 0;
 function cheer() {
   const a = glb?.actions.cheer;
   if (!a) return;
-  cheerUntil = performance.now() + a.getClip().duration * 2000;
+  cheerUntil = performance.now() + a.getClip().duration * a.repetitions * 1000;
   if (glb.current === a) a.reset().play(); else playGlbAction('cheer');
 }
 let glbWant = '';
@@ -2358,7 +2362,7 @@ function animateRunner(dt, t) {
   if (glb) {
     const want = G.state === 'menu' && glb.actions.cheer && performance.now() < cheerUntil ? 'cheer' : HR.phase === 'sit' && glb.actions.sit ? 'sit' : testSit && glb.actions.sit ? 'sit' : G.state === 'menu' ? 'idle' : !G.grounded ? 'jump' : rolling ? 'roll' : G.ride > 0 ? 'idle' : G.landTimer > 0 ? 'land' : 'run';
     playGlbAction(want);
-    if (glb.actions.run) glb.actions.run.timeScale = G.state === 'menu' ? 0.4 : Math.min(2.45, G.speed / CONFIG.startSpeed); // legs keep up all the way to top speed
+    if (glb.actions.run) glb.actions.run.timeScale = (glb.runRate ?? 1) * (G.state === 'menu' ? 0.4 : Math.min(2.45, G.speed / CONFIG.startSpeed)); // legs keep up all the way to top speed
     glb.pivot.scale.set(1,1,1);
     glb.mixer.update(dt);
     // foot lock (grounded only): lift him if a blend would sink a foot below the ground

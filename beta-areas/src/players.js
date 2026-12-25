@@ -7,7 +7,7 @@ import { cleanName, pidOf } from './leaderboard.js';
 export { pidOf };
 
 // Runners who are real family members (in carousel order). Add new family characters here.
-export const FAMILY = ['L', 'Cruz', 'Miles', 'Hoka', 'Maria', 'Lupe', 'Pillo', 'Hannia', 'Rico', 'Nicole', 'Isaiah'];
+export const FAMILY = ['L', 'Cruz', 'Miles', 'Hoka', 'Maria', 'Lupe', 'Pillo', 'Hannia', 'Rico', 'Nicole', 'Isaiah', 'Abel'];
 
 const KEY = 'holidayRushPlayer', RECENT = 'holidayRushRecentPlayers', OLD = 'holidayRushName';
 const get = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
