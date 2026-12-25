@@ -44,6 +44,7 @@ const CONFIG = {
     Pillo: { name: 'Pillo', url: globalThis.__runnerPrivateModels?.Pillo || 'assets/pillo.glb', height: 1.8 },
     Hannia: { name: 'Hannia', url: globalThis.__runnerPrivateModels?.Hannia || 'assets/hannia.glb' },
     Rico: { name: 'Rico Pancho', url: globalThis.__runnerPrivateModels?.Rico || 'assets/rico.glb', height: 1.82 },
+    Nicole: { name: 'Nicole', url: globalThis.__runnerPrivateModels?.Nicole || 'assets/nicole.glb' },
     // Perro the chihuahua: shorter than the people (a cartoon-big chihuahua so he's easy to see)
     Perro: { name: 'Perro', url: globalThis.__runnerPrivateModels?.Perro || 'assets/perro.glb', height: 1.3, touch: /(Leg|Hips|Spine|Head)$/ },
   },
@@ -494,7 +495,7 @@ function loadCharacter(id) {
     b.classList.toggle('loading', on && !characterCache.has(id));
   });
   if (typeof showSelectedCard === 'function') showSelectedCard();
-  if (characterCache.has(id)) { useCharacter(characterCache.get(id)); playGlbAction(G.state === 'menu' ? 'idle' : 'run'); finishModelLoad('ready'); return; }
+  if (characterCache.has(id)) { useCharacter(characterCache.get(id)); playGlbAction(G.state === 'menu' ? 'idle' : 'run'); finishModelLoad('ready'); if (G.state === 'menu') cheer(); return; }
   modelStatus = 'loading';
   playButton.disabled = true;
   const label = CONFIG.characters[id].name;
@@ -534,6 +535,12 @@ function loadCharacter(id) {
       const jumpClip = find('jump');
       const idleClip = find('idle');
       const rollClip = find('roll', 'slide', 'crouch');
+      const cheerClip = find('cheer', 'celebrat', 'victory');
+      if (cheerClip) {
+        actions.cheer = mixer.clipAction(cheerClip);
+        actions.cheer.setLoop(THREE.LoopRepeat, 2); // cheer twice, then hold
+        actions.cheer.clampWhenFinished = true;
+      }
       if (runClip) actions.run = mixer.clipAction(runClip);
       if (idleClip) actions.idle = mixer.clipAction(idleClip);
       if (jumpClip) {
@@ -590,6 +597,7 @@ function loadCharacter(id) {
       characterExtras(id, rec);
       useCharacter(rec);
       finishModelLoad('ready');
+      if (G.state === 'menu') cheer();
       console.info('[runner] Loaded model with clips:', clips.map((cl) => cl.name));
       } catch (error) {
         console.error('Runner model setup failed:', error);
@@ -686,7 +694,16 @@ if (CONFIG.playerModel) loadCharacter(characterId);
 
 
 // Cross-fade times (seconds) tuned per transition so every change reads as one motion.
-const FADES = { roll: 0.09, jump: 0.08, land: 0.06, run: 0.14, idle: 0.3, sit: 0.55 };
+const FADES = { roll: 0.09, jump: 0.08, land: 0.06, run: 0.14, idle: 0.3, sit: 0.55, cheer: 0.25 };
+// Celebration: characters with a cheer clip throw their hands up when picked,
+// on a new best score, and when a race ends with them still running.
+let cheerUntil = 0;
+function cheer() {
+  const a = glb?.actions.cheer;
+  if (!a) return;
+  cheerUntil = performance.now() + a.getClip().duration * 2000;
+  if (glb.current === a) a.reset().play(); else playGlbAction('cheer');
+}
 let glbWant = '';
 function playGlbAction(name) {
   if (!glb) return;
@@ -953,6 +970,7 @@ function gameOver() {
   ui.finalBest.textContent = G.best;
   ui.best.textContent = `BEST ${G.best}`;
   ui.newBest.classList.toggle('hidden', !isBest);
+  if (isBest && !G.caught) cheer();
   ui.overTitle.textContent = G.caught ? 'PERRO GOT YOU!' : 'RUN OVER!';
   postRun();
   missions.runEnd();
@@ -1655,6 +1673,7 @@ async function raceTimeUp() {
   race.ended = true;
   G.state = 'over';
   raceHud.classList.add('hidden');
+  cheer();
   showResults();
   race.finishP = party.finish({ d: Math.max(0, -G.pz - (G.startD || 0)), alive: true }).catch(() => {});
   await race.finishP;
@@ -2285,6 +2304,14 @@ function animateRunner(dt, t) {
   const rolling = G.rollTimer > 0;
   const k = damp(18, dt);
 
+  if (G.state === 'over' && glb?.actions.cheer && glb.current === glb.actions.cheer) {
+    r.root.rotation.x += (0 - r.root.rotation.x) * damp(10, dt); // back on her feet to celebrate
+    r.root.rotation.z += (0 - r.root.rotation.z) * damp(10, dt);
+    r.root.rotation.y += (Math.PI - r.root.rotation.y) * damp(5, dt); // and turned round to face you
+    glb.pivot.position.y = 0;
+    glb.mixer.update(dt);
+    return;
+  }
   if (G.state === 'crashed' || G.state === 'over') {
     r.root.rotation.x += (1.25 - r.root.rotation.x) * damp(6, dt);
     if (glb) glb.mixer.update(0);
@@ -2328,7 +2355,7 @@ function animateRunner(dt, t) {
 
   // GLB character
   if (glb) {
-    const want = HR.phase === 'sit' && glb.actions.sit ? 'sit' : testSit && glb.actions.sit ? 'sit' : G.state === 'menu' ? 'idle' : !G.grounded ? 'jump' : rolling ? 'roll' : G.ride > 0 ? 'idle' : G.landTimer > 0 ? 'land' : 'run';
+    const want = G.state === 'menu' && glb.actions.cheer && performance.now() < cheerUntil ? 'cheer' : HR.phase === 'sit' && glb.actions.sit ? 'sit' : testSit && glb.actions.sit ? 'sit' : G.state === 'menu' ? 'idle' : !G.grounded ? 'jump' : rolling ? 'roll' : G.ride > 0 ? 'idle' : G.landTimer > 0 ? 'land' : 'run';
     playGlbAction(want);
     if (glb.actions.run) glb.actions.run.timeScale = G.state === 'menu' ? 0.4 : Math.min(2.45, G.speed / CONFIG.startSpeed); // legs keep up all the way to top speed
     glb.pivot.scale.set(1,1,1);
@@ -2542,6 +2569,7 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   measureHeight(){ if(!glb) return null; const b=skinnedBounds(glb.model); return {height:b.max.y-b.min.y, bottom:b.min.y-G.py}; },
   set invincible(v) { testInvincible = !!v; },
   pick(id) { loadCharacter(id); },
+  cheer: () => cheer(),
   set testCamera(v) { testCamera = v; },
   get debugModel() { return glb?.model; },
   get lift() { return glb?.lift; },

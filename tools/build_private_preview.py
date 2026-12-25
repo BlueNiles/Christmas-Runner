@@ -47,6 +47,7 @@ if (root/'assets/lupe.glb').exists(): models['Lupe']=base64.b64encode((root/'ass
 if (root/'assets/pillo.glb').exists(): models['Pillo']=base64.b64encode((root/'assets/pillo.glb').read_bytes()).decode()
 if (root/'assets/hannia.glb').exists(): models['Hannia']=base64.b64encode((root/'assets/hannia.glb').read_bytes()).decode()
 if (root/'assets/rico.glb').exists(): models['Rico']=base64.b64encode((root/'assets/rico.glb').read_bytes()).decode()
+if (root/'assets/nicole.glb').exists(): models['Nicole']=base64.b64encode((root/'assets/nicole.glb').read_bytes()).decode()
 if (root/'assets/perro.glb').exists(): models['Perro']=base64.b64encode((root/'assets/perro.glb').read_bytes()).decode()
 if (root/'assets/miles.glb').exists(): models['Miles']=base64.b64encode((root/'assets/miles.glb').read_bytes()).decode()
 if (root/'assets/cruz.glb').exists(): models['Cruz']=base64.b64encode((root/'assets/cruz.glb').read_bytes()).decode()
