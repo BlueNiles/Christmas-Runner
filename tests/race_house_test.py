@@ -18,7 +18,11 @@ try:
     pg.evaluate("__game.testRaceSecs(60)")
     pg.click('#party-btn'); pg.click('#pt-make', force=True); pg.wait_for_function("__game.party.code", timeout=10000)
     time.sleep(1.5); pg.locator("[data-mode=timed]").dispatch_event("click"); pg.wait_for_function("__game.race.started", timeout=20000)
-    pg.evaluate("__game.invincible = true; __game.teleport(700, true)")
+    pg.evaluate("__game.invincible = true; __game.teleport(640)")
+    time.sleep(1.5)
+    zone = pg.evaluate("__game.obstacles.filter((o) => -o.zMin > 690 && -o.zMax < 842).length")
+    check('obstacles keep coming past the house in a race (no empty stretch)', zone >= 2, zone)
+    pg.evaluate("__game.teleport(700, true)")
     states = set(); speeds = []
     for _ in range(60):
         time.sleep(0.25); st = pg.evaluate("[__game.G.state, __game.G.speed, -__game.G.pz, __game.season.holiday]"); states.add(st[0]); speeds.append(st[1])

@@ -147,6 +147,16 @@ export function makeChloeGrave() {
   }
   root.add(new THREE.Mesh(deco.build(), P.litVC));
   root.userData.candles = candles;
+  // a soft warm glow over her grave and a little light on it, for the family gathering
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffd9a0, transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending }));
+  halo.position.set(0, 0.75, -0.45); halo.scale.set(2.6, 2.2, 1); halo.visible = false; root.add(halo);
+  root.userData.halo = halo;
+  // (no extra light: a point light would make every material in the street heavier to draw)
+  root.userData.setGlow = (on) => {
+    halo.visible = on;
+    stone.material.emissiveIntensity = on ? 0.5 : 0.18; face.material.emissiveIntensity = on ? 0.62 : 0.3;
+    candles.forEach((g) => { g.material.opacity = on ? 1 : 0.85; });
+  };
   root.traverse((o) => { if (o.isMesh) { o.matrixAutoUpdate = true; } });
   return root;
 }

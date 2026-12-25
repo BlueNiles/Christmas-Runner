@@ -20,7 +20,9 @@ import { BonusHouses } from './bonushouses.js';
 import { Chaser, playBark, loadBark } from './chaser.js';
 import { Missions, renderMissions, renderOverMissions, toast } from './missions.js';
 import { World } from './world.js';
-import { holidayAt, holidayWeights, holidayPick, snowAt, HOLIDAY, HOLIDAYS, houseDistance } from './holidays.js';
+import { holidayAt, holidayWeights, holidayPick, snowAt, HOLIDAY, HOLIDAYS, houseDistance, edgeAt, RACE_HOME_SLOT, RACE_HOME_D, RACE_SEASON_CAP, SEASON } from './holidays.js';
+import { Finale } from './finale.js';
+import { makeArmsUpClip } from './cheerpose.js';
 import * as P from './props.js';
 import * as AP from './areaprops.js';
 import { addWatch, addShirtFlutter, updateShirtFlutter, cruzRegions } from './cruz.js';
@@ -231,6 +233,7 @@ const trains = new TrainFleet(scene, { width: TRAIN_W, height: TRAIN_H, models: 
 // (often deep in a run, in a new area) doesn't stall a frame while it uploads.
 trains.loaded.then(() => { for (const m of Object.values(trains.meshes)) if (m.material.map) renderer.initTexture(m.material.map); });
 // Perro guards the family house: he chases whoever comes back out (unless you are Perro).
+const finale = new Finale({ landmark, characters: CONFIG.characters, makeSitClip, inPlaceJump: (c, h) => inPlaceJump(c, h), perroURL: globalThis.__runnerPrivateModels?.Perro || 'assets/perro.glb' });
 const chaser = new Chaser(scene, { url: globalThis.__runnerPrivateModels?.Perro || 'assets/perro.glb', height: 0.8, fenceX: world.edgeX });
 let chaseClock = 0;
 // Skateboard power-up: pickups on the track and the board the runner rides.
@@ -889,6 +892,8 @@ if (shRow) {
 renderStartPicker();
 
 function resetGame() {
+  stopFinale();
+  SEASON.cap = race.on && race.mode === 'timed' ? RACE_SEASON_CAP : Infinity;
   for (const o of obstacles) release(o.poolKind, o.mesh);
   obstacles.length = 0;
   for (const c of coins) freeCoin(c);
@@ -1263,7 +1268,12 @@ function placeCoins(z, placed, free) {
 // The stretch around the family house at the end of each holiday stays clear.
 function inHouseZone(d) {
   const off = ((d % HOLIDAY.length) + HOLIDAY.length) % HOLIDAY.length;
-  return off > HOLIDAY.houseAt - 105 || off < HOLIDAY.houseAt + 52 - HOLIDAY.length; // ramps reach ~7 m toward you // long trains reach back ~35 m
+  const near = off > HOLIDAY.houseAt - 105 || off < HOLIDAY.houseAt + 52 - HOLIDAY.length; // ramps reach ~7 m toward you // long trains reach back ~35 m
+  if (!near) return false;
+  // Race home: everyone runs straight past the house, so keep the obstacles coming there
+  // (but never in a tunnel, and keep the way clear to the house at the finish)
+  if (race.on && race.mode === 'timed') { const n = nearestSlot(d); if (n !== RACE_HOME_SLOT && edgeAt(n) === 'house') return false; }
+  return true;
 }
 function spawnAhead() {
   while (G.nextRowZ > G.pz - SPAWN_AHEAD) {
@@ -1625,7 +1635,7 @@ function onRoomChange(room) {
   if (race.on && race.ended) renderResults();
 }
 function beginCountdown(meta) {
-  Object.assign(race, { on: true, started: false, ended: false, out: false, won: false, mode: meta.mode || 'timed', secs: meta.secs || 180, startAt: meta.startAt, raceNo: meta.raceNo, items: meta.items !== false });
+  Object.assign(race, { on: true, started: false, ended: false, out: false, won: false, home: false, mode: meta.mode || 'timed', secs: meta.secs || 180, startAt: meta.startAt, raceNo: meta.raceNo, items: meta.items !== false });
   sabReset();
   raceSetup.seed = meta.seed;
   closeParty(); closeWho();
@@ -1652,6 +1662,7 @@ function raceTick() {
     return;
   }
   if (race.ended) return;
+  if (race.mode === 'timed' && now - race.startAt > 8000) finale.preload(characterId); // the family's models, for the yard at the end
   const alive = G.state === 'playing' || G.state === 'house' || (G.state === 'crashed' && race.mode === 'timed');
   const d = Math.max(0, -G.pz - (G.startD || 0));
   party.live(now / 1000, { d: Math.round(d * 10) / 10, lane: G.lane, y: Math.round(G.py * 100) / 100, s: G.rollTimer > 0 ? 1 : 0, a: alive });
@@ -1692,7 +1703,7 @@ async function raceOut() {
   race.finishP = party.finish({ d: Math.max(0, -G.pz - (G.startD || 0)), alive: false, outAt: party.serverNow() }).catch(() => {});
   await race.finishP;
 }
-function showResults() { ghostsClear(); sabReset(); raceRes.classList.remove('hidden'); renderResults(); }
+function showResults() { ghostsClear(); sabReset(); raceRes.classList.toggle('yard', !!race.home); raceRes.classList.remove('hidden'); renderResults(); }
 function renderResults() {
   const room = party.room, list = standings(room, race.raceNo, race.mode);
   const now = party.serverNow();
@@ -1703,7 +1714,7 @@ function renderResults() {
   if (race.mode === 'last' && finished && room?.meta?.state !== 'done') party.markDone();
   const me = list.findIndex((x) => x.uid === party.uid);
   const title = document.getElementById('rr-title'), sub = document.getElementById('rr-sub');
-  if (!over) { title.textContent = race.mode === 'last' ? "YOU'RE OUT!" : "TIME'S UP!"; sub.textContent = 'Waiting for the others to finish…'; }
+  if (!over) { title.textContent = race.mode === 'last' ? "YOU'RE OUT!" : race.home ? 'YOU MADE IT HOME!' : "TIME'S UP!"; sub.textContent = 'Waiting for the others to finish…'; }
   else if (me === 0) { title.textContent = 'YOU WON!'; sub.textContent = list.length > 1 ? `You beat ${list.length - 1} other runner${list.length > 2 ? 's' : ''}!` : ''; if (!race.won) { race.won = true; (race.finishP || Promise.resolve()).then(() => party.addWin()); flash(0.3); beep(880, 0.15, 'triangle', 0.05, 1.5); setTimeout(() => beep(1320, 0.25, 'triangle', 0.05, 1.2), 150); } }
   else { title.textContent = me > 0 ? `${ordinal(me + 1).toUpperCase()} PLACE` : 'RACE OVER'; sub.textContent = list[0] ? `${list[0].name} won!` : ''; }
   document.getElementById('rr-list').innerHTML = list.map((r, i) => `<div class="sc-row${i === 0 && over ? ' first' : ''}${r.uid === party.uid ? ' me' : ''}"><div class="sc-rank">${i === 0 && over ? '&#128081;' : i + 1}</div><img src="${portraitURL(r.runner)}" alt=""><div class="sc-name${r.out && race.mode === 'last' ? ' sc-out' : ''}">${escHTML(r.name)}<small>${r.done ? (race.mode === 'last' && r.out ? 'out' : 'finished') : 'still running'}</small></div><div class="sc-score">${r.d}</div></div>`).join('');
@@ -2110,6 +2121,7 @@ function maybeStartHouseRun() {
   // timed races: no stopping at the house, everyone runs straight past (the season still
   // changes and the welcome card still shows)
   if (race.on && race.mode === 'timed') {
+    if (landmark.slot === RACE_HOME_SLOT) { if (d >= D - 42 && !race.ended) startFinale(); return; }
     if (d >= D - 6) {
       HR.slot = landmark.slot;
       const h = holidayAt(D + 30);
@@ -2234,6 +2246,79 @@ function updateHouseRun(dt) {
   G.score = Math.max(G.score, Math.floor(-G.pz - (G.startD || 0)));
   recycle();
 }
+// =====================================================================
+// Race home finish: the runner jogs into the family yard, where the whole family is waiting
+// in their groups; Perro comes out to sit by Chloe. (The yard itself lives in finale.js.)
+// =====================================================================
+const FN = { phase: '', t: 0, spot: null, path: null, u: 0, len: 1, camPos: new THREE.Vector3(), camLook: new THREE.Vector3(), joyUntil: 0 };
+function startFinale() {
+  if (!finale.start(characterId)) return;
+  race.ended = true; race.home = true;
+  raceHud.classList.add('hidden');
+  ghostsClear(); sabReset();
+  race.finishP = party.finish({ d: RACE_HOME_D, alive: true, outAt: party.serverNow() }).catch(() => {});
+  race.finishP.then(() => setTimeout(() => party.room && renderResults(), 300));
+  if (G.ride > 0) endRide();
+  endFly();
+  G.state = 'finale'; G.rollTimer = 0; G.yaw = 0;
+  FN.phase = 'walk'; FN.t = 0; FN.u = 0;
+  FN.spot = finale.runnerSpot(characterId);
+  const S = FN.spot.pos, side = Math.sign(S.x - G.px) || 1;
+  FN.path = { x: [G.px, G.px + (S.x - G.px) * 0.25, S.x], z: [G.pz, S.z + 5, S.z] };
+  FN.len = Math.abs(G.pz - S.z) + Math.abs(S.x - G.px) * 1.2;
+  FN.speed = Math.max(6, G.speed);
+  // the runner takes their place at yard size (the kids are smaller than the grown-ups)
+  const h = FN.spot.h, runH = CONFIG.characters[characterId]?.height || CONFIG.playerModelHeight;
+  FN.scale = h ? h / runH : 1;
+  FN.camPos.copy(camera.position); FN.camLook.set(G.px, 1.2, G.pz - 8);
+  // runners with no cheer of their own throw their hands up
+  if (glb && !glb.actions.cheer && !glb.actions.armsup && glb.actions.idle && characterId !== 'Perro') {
+    const cur = glb.mixer; glb.model.traverse((o) => { if (o.isSkinnedMesh) o.skeleton.pose(); });
+    const clip = makeArmsUpClip(glb.model, glb.actions.idle.getClip());
+    if (clip) { glb.actions.armsup = cur.clipAction(clip); glb.actions.armsup.setLoop(THREE.LoopOnce, 1); glb.actions.armsup.clampWhenFinished = true; }
+  }
+  for (let i = obstacles.length - 1; i >= 0; i--) { const o = obstacles[i]; release(o.poolKind, o.mesh); obstacles.splice(i, 1); }
+  ui.pauseBtn.classList.add('hidden');
+  showHolidayCard('Home for the holidays!', '#ffd27a');
+  beep(523, 0.12, 'triangle', 0.05, 1); setTimeout(() => beep(659, 0.12, 'triangle', 0.05, 1), 130); setTimeout(() => beep(784, 0.25, 'triangle', 0.05, 1), 260);
+  void side;
+}
+function updateFinale(dt) {
+  FN.t += dt;
+  finale.update(dt);
+  runner.root.scale.setScalar(1 + (FN.scale - 1) * Math.min(1, FN.t / 2.5));
+  if (FN.phase === 'walk') {
+    FN.speed += (4.5 - FN.speed) * damp(0.9, dt);
+    FN.u = Math.min(1, FN.u + FN.speed * dt / FN.len);
+    const P = FN.path, x = bez(P.x[0], P.x[1], P.x[2], FN.u), z = bez(P.z[0], P.z[1], P.z[2], FN.u);
+    const dx = x - G.px, dz = z - G.pz;
+    if (dx * dx + dz * dz > 1e-7) G.yaw = Math.atan2(-dx, -dz);
+    G.px = x; G.pz = z; G.speed = FN.speed;
+    if (FN.u >= 1) { FN.phase = 'turn'; FN.t2 = 0; G.speed = 0; }
+  } else if (FN.phase === 'turn' || FN.phase === 'stand') {
+    // face the street (or, for Perro, Chloe's stone), then celebrate with the family
+    let want = FN.spot.yaw - CONFIG.playerModelRotationY; // the runner's model is turned round inside its root
+    if (FN.spot.perro && FN.spot.stone) want = Math.atan2(-(FN.spot.stone.x - G.px), -(FN.spot.stone.z - G.pz));
+    let d = want - G.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+    G.yaw += d * damp(5, dt);
+    FN.t2 += dt;
+    if (FN.phase === 'turn' && FN.t2 > 0.6) { FN.phase = 'stand'; FN.next = 0.2; }
+    if (FN.phase === 'stand' && !FN.spot.perro) {
+      FN.next -= dt;
+      if (FN.next <= 0) {
+        if (glb?.actions.cheer) { cheer(); FN.next = glb.actions.cheer.getClip().duration * glb.actions.cheer.repetitions + 1 + Math.random() * 2; }
+        else { const a = glb?.actions.armsup; FN.joyUntil = performance.now() + (a ? a.getClip().duration * 1000 : 900); FN.next = (a ? a.getClip().duration : 1) + 1.2 + Math.random() * 2; if (a && glb.current === a) a.reset().play(); }
+      }
+    }
+    if (!FN.shown && FN.t > 16) { FN.shown = true; showResults(); }
+  }
+}
+function stopFinale() {
+  if (!finale.on && G.state !== 'finale') return;
+  finale.stop();
+  FN.phase = ''; FN.shown = false;
+  runner.root.scale.setScalar(1);
+}
 function endHouseRun() {
   HR.phase = '';
   HR.ease = 1;
@@ -2309,6 +2394,23 @@ function animateRunner(dt, t) {
   const rolling = G.rollTimer > 0;
   const k = damp(18, dt);
 
+  if (G.state === 'finale') {
+    r.root.rotation.set(0, G.yaw, 0);
+    G.py = 0; G.grounded = true;
+    contactShadow.position.y = 0.025;
+    if (glb) {
+      const now = performance.now();
+      const want = FN.phase === 'walk' ? 'run'
+        : FN.spot?.perro && glb.actions.sit ? 'sit'
+        : glb.actions.cheer && now < cheerUntil ? 'cheer'
+        : now < FN.joyUntil && glb.actions.armsup ? 'armsup' : 'idle';
+      playGlbAction(want);
+      if (glb.actions.run) glb.actions.run.timeScale = (glb.runRate ?? 1) * Math.max(0.55, G.speed / CONFIG.startSpeed);
+      glb.pivot.position.y = 0;
+      glb.mixer.update(dt);
+    }
+    return;
+  }
   if (G.state === 'over' && glb?.actions.cheer && glb.current === glb.actions.cheer) {
     r.root.rotation.x += (0 - r.root.rotation.x) * damp(10, dt); // back on her feet to celebrate
     r.root.rotation.z += (0 - r.root.rotation.z) * damp(10, dt);
@@ -2424,13 +2526,19 @@ function updateCamera(dt, t) {
     HR.look.copy(tmpLook);
     HR.camOff.set(camera.position.x - G.px * 0.8, 0, camera.position.z - (G.pz + 7.8));
   }
+  if (G.state === 'finale' && finale.on) {
+    // pull back across the street to take in the whole yard
+    const v = finale.camera(FN.phase === 'walk' ? runner.root.position : null, FN.t2 || 0), k = damp(FN.phase === 'walk' ? 1.2 : 1.6, dt);
+    FN.camPos.lerp(v.pos, k); FN.camLook.lerp(v.look, k);
+    camera.position.copy(FN.camPos); tmpLook.copy(FN.camLook);
+  }
   if (testCamera) { // close-up camera for automated visual checks only
     camera.position.set(G.px + testCamera[0], G.py + testCamera[1], G.pz + testCamera[2]);
     tmpLook.set(G.px + testCamera[3], G.py + testCamera[4], G.pz + testCamera[5]);
   }
   camera.lookAt(tmpLook);
   const portraitBoost = camera.aspect < 1 ? (1 - camera.aspect) * 30 : 0; // wider view on phones
-  const fov = 62 + portraitBoost + (G.speed - CONFIG.startSpeed) * 0.35;
+  const fov = G.state === 'finale' ? 56 + portraitBoost * 1.1 : 62 + portraitBoost + (G.speed - CONFIG.startSpeed) * 0.35;
   if (Math.abs(camera.fov - fov) > 0.05) {
     camera.fov = fov;
     camera.updateProjectionMatrix();
@@ -2480,6 +2588,7 @@ function frame(timestamp) {
     chaser.update(dt, chaseClock, G.speed, G.pz);
   }
   if (G.state === 'house') updateHouseRun(Math.min(dt, 0.05));
+  else if (G.state === 'finale') updateFinale(Math.min(dt, 0.05 * Math.max(1, testTimeScale)));
   else if (G.state === 'playing') { const steps=Math.max(1,Math.ceil(dt/(1/60))); for(let i=0;i<steps && G.state==='playing';i++)updatePlaying(dt/steps); }
   else if (G.state === 'crashed') {
     G.crashTimer -= dt;
@@ -2575,6 +2684,8 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   set invincible(v) { testInvincible = !!v; },
   pick(id) { loadCharacter(id); },
   cheer: () => cheer(),
+  finaleDbg() { return finale.figures.map((f) => { let h = null; f.model.traverse((o) => { if (!h && o.isBone && /Hips$/.test(o.name)) h = o; }); const v = h ? h.getWorldPosition(new THREE.Vector3()) : null; return [f.id, f.state, f.cur?.getClip().name, v && +v.y.toFixed(2)]; }); },
+  get finale() { return { on: finale.on, figures: finale.figures.length, perro: finale.perro?.phase || null, chloe: !!landmark.chloe?.visible, glow: !!landmark.chloe?.userData.halo?.visible, phase: FN.phase, slots: [...finale.slots.values()].map((r) => [r.id, +r.x.toFixed(2), +r.z.toFixed(2)]), grave: landmark.chloe ? [+landmark.chloe.position.x.toFixed(2), +landmark.chloe.position.z.toFixed(2)] : null, halfLen: landmark.halfLen, home: RACE_HOME_D, slot: RACE_HOME_SLOT }; },
   set testCamera(v) { testCamera = v; },
   get debugModel() { return glb?.model; },
   get lift() { return glb?.lift; },
