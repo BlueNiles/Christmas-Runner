@@ -2,7 +2,7 @@
 // Code (the page and its scripts) comes from the network first, so updates show up straight
 // away, and from the cache when offline. Models, pictures and sounds come from the cache and
 // are refreshed in the background. High scores always go to the network.
-const VERSION = 'e94a7037a3';
+const VERSION = '81a8b98eda';
 const CACHE = 'holiday-rush-' + VERSION;
 const FILES = [
  "./",
