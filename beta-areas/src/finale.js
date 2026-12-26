@@ -19,6 +19,22 @@ export const YARD_GROUPS = [
 export const YARD_IDS = YARD_GROUPS.flat().map((m) => m.id);
 
 const rand = (() => { let s = 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+// Keep a figure's head turned (at most ~12°) towards where their body faces: the street.
+const _q = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _qy = new THREE.Quaternion(), _v = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0);
+function faceStreet(f) {
+  const h = f.head; if (!h || !h.parent) return;
+  h.parent.updateWorldMatrix(true, false);
+  h.parent.getWorldQuaternion(_qp);
+  _q.copy(_qp).multiply(h.quaternion);
+  _v.set(0, 0, 1).applyQuaternion(_q); const yawH = Math.atan2(_v.x, _v.z);
+  f.holder.getWorldQuaternion(_qy); _v.set(0, 0, 1).applyQuaternion(_qy); const yawB = Math.atan2(_v.x, _v.z);
+  let d = yawB - yawH; d = Math.atan2(Math.sin(d), Math.cos(d));
+  const lim = 0.21; if (Math.abs(d) <= lim) return;
+  d -= Math.sign(d) * lim;
+  _qy.setFromAxisAngle(_Y, d);
+  _q.premultiply(_qy);
+  h.quaternion.copy(_qp.invert().multiply(_q));
+}
 const isCheer = (cl) => /cheer|celebrat|victory|happy/i.test(cl.name);
 
 export class Finale {
@@ -106,7 +122,11 @@ export class Finale {
     model.traverse((o) => { if (o.isSkinnedMesh) o.skeleton.pose(); }); // back to the rest pose first
     const mixer = new THREE.AnimationMixer(model);
     const clips = gltf.animations || [];
-    const idleClip = clips.find((c) => /idle/i.test(c.name));
+    // The Meshy idle looks around (head turned up to ~100° away); in the yard everyone
+    // looks out at the street, so drop the neck and head turns and keep the rest-pose head.
+    const rawIdle = clips.find((c) => /idle/i.test(c.name));
+    const idleClip = rawIdle && new THREE.AnimationClip(rawIdle.name, rawIdle.duration,
+      rawIdle.tracks.filter((t) => !/(Neck|Head)\.quaternion$/.test(t.name)));
     const jumpClip = clips.find((c) => /jump/i.test(c.name) && !isCheer(c));
     let cheerClip = clips.find(isCheer);
     const act = {};
@@ -123,7 +143,8 @@ export class Finale {
       const up = makeArmsUpClip(model, idleClip);   // hands up, built from their own idle
       if (up) { act.cheer = mixer.clipAction(up); act.cheer.setLoop(THREE.LoopOnce, 1); act.cheer.clampWhenFinished = true; }
     }
-    const f = { id: spec.id, holder, model, mixer, act, cur: null, wait: 0.2 + rand() * 1.6, kid: spec.kid };
+    let head = null; model.traverse((o) => { if (!head && o.isBone && /Head$/.test(o.name)) head = o; });
+    const f = { id: spec.id, holder, model, mixer, act, head, cur: null, wait: 0.2 + rand() * 1.6, kid: spec.kid };
     this._play(f, 'idle', 0);
     if (act.idle) act.idle.time = rand() * act.idle.getClip().duration; // not all in step
     return f;
@@ -195,18 +216,21 @@ export class Finale {
     this.t += dt;
     for (const f of this.figures) {
       f.mixer.update(dt);
+      faceStreet(f);
       f.wait -= dt;
       if (f.wait <= 0) {
         if (f.state === 'idle') {
           // celebrate: their own cheer if they have one, otherwise a jump for joy
           const useCheer = !!f.act.cheer; // (a jump on the spot just looks like crouching, so cheers only)
-          if (!useCheer) { f.wait = 3; return; }
+          if (!useCheer) { f.wait = 3; continue; }
           this._play(f, 'cheer', 0.2);
           const a = f.act.cheer;
           f.wait = a ? a.getClip().duration / Math.max(0.01, a.getEffectiveTimeScale()) : 1;
         } else {
-          this._play(f, 'idle', 0.35);
-          f.wait = 1.2 + rand() * 2.8;
+          // keep cheering the whole time: start the cheer again straight away
+          const a = f.act.cheer;
+          if (a) { a.reset().play(); f.wait = a.getClip().duration / Math.max(0.01, a.getEffectiveTimeScale()); }
+          else { this._play(f, 'idle', 0.35); f.wait = 3; }
         }
       }
     }

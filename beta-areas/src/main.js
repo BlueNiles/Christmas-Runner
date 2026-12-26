@@ -1637,10 +1637,12 @@ function renderLobby() {
   const endsAt = (meta.startAt || 0) + (meta.secs || 180) * 1000;
   // ...or once every runner in it has finished (or their phone stopped sending for 15 s)
   const now = party.serverNow(), list = meta.raceNo ? standings(room, meta.raceNo, meta.mode || 'timed') : [];
-  const allDone = list.length > 0 && list.every((x) => x.done || now - ((room.live?.[x.uid]?.t) || 0) > 15000);
+  // (nobody left in it at all, e.g. everyone quit, also counts as over)
+  const allDone = list.length > 0 ? list.every((x) => x.done || now - ((room.live?.[x.uid]?.t) || 0) > 15000) : now > (meta.startAt || 0) + 20000;
   const running = meta.state === 'countdown' && now < endsAt && !allDone;
   if (meta.state === 'countdown' && meta.raceNo && !running) party.markDone();
   ptLobby.querySelector('.pt-start').style.display = running ? 'none' : '';
+  document.getElementById('pt-stop').classList.toggle('hidden', !running);
   const st = document.getElementById('pt-status');
   if (running) st.textContent = 'A race is running. You can join the next one!';
   else if (st.textContent.startsWith('A race is running')) st.textContent = '';
@@ -1664,7 +1666,29 @@ function onRoomChange(room) {
   }
   // a new race: everyone in the room counts down together (unless it has already started)
   if (meta.state === 'countdown' && meta.raceNo !== race.raceNo && party.serverNow() < meta.startAt - 500 && !race.on && G.state === 'menu') beginCountdown(meta);
+  // someone stopped this race: back to the room for everyone in it
+  if (race.on && meta.raceNo === race.raceNo && meta.state === 'lobby') { raceStopped(); return; }
   if (race.on && race.ended) renderResults();
+}
+function raceStopped() {
+  raceCount.classList.add('hidden'); raceRes.classList.add('hidden'); raceHud.classList.add('hidden');
+  ghostsClear(); sabReset();
+  race.on = false; raceSetup.seed = null;
+  G.state = 'over'; quitToMenu();
+  openParty();
+  toast(toastEl, { text: 'The race was stopped. Start a new one when everyone is in!' });
+}
+async function askStop(e) {
+  e?.stopPropagation?.(); e?.preventDefault?.();
+  if (!party.code) return;
+  if (!confirm('Stop this race for everyone and go back to the room?')) return;
+  try { await party.stopRace(); } catch { toast(toastEl, { text: 'Could not stop the race. Check the internet.' }); }
+}
+for (const id of ['pt-stop', 'rc-stop', 'rr-stop']) {
+  const b = document.getElementById(id);
+  b.addEventListener('click', askStop);
+  b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  b.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
 }
 function beginCountdown(meta) {
   Object.assign(race, { on: true, started: false, ended: false, out: false, won: false, home: false, mode: meta.mode || 'timed', secs: meta.secs || 180, startAt: meta.startAt, raceNo: meta.raceNo, items: meta.items !== false });
@@ -1746,6 +1770,7 @@ function renderResults() {
   if (race.mode === 'last' && finished && room?.meta?.state !== 'done') party.markDone();
   const me = list.findIndex((x) => x.uid === party.uid);
   const title = document.getElementById('rr-title'), sub = document.getElementById('rr-sub');
+  document.getElementById('rr-stop').classList.toggle('hidden', over);
   if (!over) { title.textContent = race.mode === 'last' ? "YOU'RE OUT!" : race.home ? 'YOU MADE IT HOME!' : "TIME'S UP!"; sub.textContent = 'Waiting for the others to finish…'; }
   else if (me === 0) { title.textContent = 'YOU WON!'; sub.textContent = list.length > 1 ? `You beat ${list.length - 1} other runner${list.length > 2 ? 's' : ''}!` : ''; if (!race.won) { race.won = true; (race.finishP || Promise.resolve()).then(() => party.addWin()); flash(0.3); beep(880, 0.15, 'triangle', 0.05, 1.5); setTimeout(() => beep(1320, 0.25, 'triangle', 0.05, 1.2), 150); } }
   else { title.textContent = me > 0 ? `${ordinal(me + 1).toUpperCase()} PLACE` : 'RACE OVER'; sub.textContent = list[0] ? `${list[0].name} won!` : ''; }
@@ -2338,8 +2363,8 @@ function updateFinale(dt) {
     if (FN.phase === 'stand' && !FN.spot.perro) {
       FN.next -= dt;
       if (FN.next <= 0) {
-        if (glb?.actions.cheer) { cheer(); FN.next = glb.actions.cheer.getClip().duration * glb.actions.cheer.repetitions + 1 + Math.random() * 2; }
-        else { const a = glb?.actions.armsup; FN.joyUntil = performance.now() + (a ? a.getClip().duration * 1000 : 900); FN.next = (a ? a.getClip().duration : 1) + 1.2 + Math.random() * 2; if (a && glb.current === a) a.reset().play(); }
+        if (glb?.actions.cheer) { cheer(); FN.next = glb.actions.cheer.getClip().duration * glb.actions.cheer.repetitions; }
+        else { const a = glb?.actions.armsup; FN.joyUntil = performance.now() + (a ? a.getClip().duration * 1000 : 900); FN.next = a ? a.getClip().duration : 1; if (a && glb.current === a) a.reset().play(); }
       }
     }
     if (!FN.shown && FN.t > 16) { FN.shown = true; showResults(); }
@@ -2716,7 +2741,7 @@ window.__game = { G, obstacles, coins, start: startGame, move, jump, roll, CONFI
   set invincible(v) { testInvincible = !!v; },
   pick(id) { loadCharacter(id); },
   cheer: () => cheer(),
-  finaleDbg() { return finale.figures.map((f) => { let h = null; f.model.traverse((o) => { if (!h && o.isBone && /Hips$/.test(o.name)) h = o; }); const v = h ? h.getWorldPosition(new THREE.Vector3()) : null; return [f.id, f.state, f.cur?.getClip().name, v && +v.y.toFixed(2)]; }); },
+  finaleDbg() { return finale.figures.map((f) => { let h = null; f.model.traverse((o) => { if (!h && o.isBone && /Hips$/.test(o.name)) h = o; }); const v = h ? h.getWorldPosition(new THREE.Vector3()) : null; let hd = null; f.model.traverse((o) => { if (!hd && o.isBone && /Head$/.test(o.name)) hd = o; }); let turn = null; if (hd) { const q = new THREE.Quaternion(); hd.getWorldQuaternion(q); const fw = new THREE.Vector3(0, 0, 1).applyQuaternion(q); const hb = new THREE.Quaternion(); f.holder.getWorldQuaternion(hb); const bw = new THREE.Vector3(0, 0, 1).applyQuaternion(hb); turn = Math.round(THREE.MathUtils.radToDeg(Math.atan2(fw.x, fw.z) - Math.atan2(bw.x, bw.z))); turn = ((turn + 540) % 360) - 180; } return [f.id, f.state, f.cur?.getClip().name, v && +v.y.toFixed(2), turn]; }); },
   get finale() { return { on: finale.on, figures: finale.figures.length, perro: finale.perro?.phase || null, chloe: !!landmark.chloe?.visible, glow: !!landmark.chloe?.userData.halo?.visible, phase: FN.phase, slots: [...finale.slots.values()].map((r) => [r.id, +r.x.toFixed(2), +r.z.toFixed(2)]), grave: landmark.chloe ? [+landmark.chloe.position.x.toFixed(2), +landmark.chloe.position.z.toFixed(2)] : null, halfLen: landmark.halfLen, home: RACE_HOME_D, slot: RACE_HOME_SLOT }; },
   set testCamera(v) { testCamera = v; },
   get debugModel() { return glb?.model; },
