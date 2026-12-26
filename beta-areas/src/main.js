@@ -802,6 +802,11 @@ const ui = {
 
 function loadBest() {
   try {
+    // fresh start (see Scores.FRESH_AT): forget this phone's old best and any unsent old run, once
+    if (!localStorage.getItem('holidayRushFresh1')) {
+      localStorage.removeItem('subwayRushBest'); localStorage.removeItem('holidayRushPending');
+      localStorage.setItem('holidayRushFresh1', '1');
+    }
     return Number(localStorage.getItem('subwayRushBest')) || 0;
   } catch {
     return 0;
