@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-import { houseDistance, HOLIDAY, edgeAt, HOLIDAYS } from './holidays.js';
+import { houseDistance, HOLIDAY, edgeAt, HOLIDAYS, RACE_HOME_SLOT } from './holidays.js';
 import { makeChloeGrave, flickerChloe } from './chloe.js';
 
 export const LANDMARK = {
@@ -16,7 +16,8 @@ export const LANDMARK = {
 };
 
 export const slotDistance = (n) => houseDistance(n);
-export const slotSide = (n) => (n % 2 === 0 ? 1 : -1);
+// (the house at the end of the race home always stands on the right, where the family gathers)
+export const slotSide = (n) => (n === RACE_HOME_SLOT || n % 2 === 0 ? 1 : -1);
 // The house only stands between two holidays; adventure areas are reached by tunnel.
 export const slotHasHouse = (n) => edgeAt(n) === 'house';
 // index of the appearance nearest to distance d

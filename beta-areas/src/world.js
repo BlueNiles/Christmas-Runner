@@ -898,7 +898,7 @@ export class World {
     this.glows.mat.uniforms.uScale.value = pixelScale;
     this.glows.mat.uniforms.uGlow.value = this.look.glow;
     this._o.set(camera.position.x * 0.5, 0, camera.position.z);
-    const snowAmt = Math.min(1, Math.max(0, (w.christmas - 0.12) * 1.4));
+    const snowAmt = Math.min(1, Math.max(0, (w.christmas + w.newyear - 0.12) * 1.4)); // snowing at Christmas and New Year's
     this.snow.update(t, this._o, snowAmt * 0.95, pixelScale);
     this.leaves.update(t, this._o, Math.min(1, w.halloween + w.thanksgiving + w.powwow * 0.6), pixelScale);
     this.confetti.update(t, this._o, w.newyear * 0.9, pixelScale);
