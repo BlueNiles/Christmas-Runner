@@ -9,6 +9,7 @@ import { Music } from './music.js';
 import { makeSitClip } from './perrosit.js';
 import * as SAB from './sabotage.js';
 import { TrainFleet } from './trains.js';
+import { MeshyBarriers } from './meshyobstacles.js';
 import { attachSkateboard, addCapBrim, makeRideBoard } from './skateboard.js';
 import { BoardPickups } from './powerup.js';
 import * as Scores from './leaderboard.js';
@@ -232,6 +233,9 @@ world.skipHouse = (z, side) => landmark.blocks(z, side) || bonusHouses.blocks(z,
 const trainModels = {};
 for (const [k, v] of Object.entries(globalThis.__runnerPrivateModels || {})) if (k.startsWith('train-')) trainModels[k.slice(6)] = v;
 const trains = new TrainFleet(scene, { width: TRAIN_W, height: TRAIN_H, models: trainModels });
+const barrierModels = {};
+for (const [k, v] of Object.entries(globalThis.__runnerPrivateModels || {})) if (k.startsWith('obstacle-')) barrierModels[k.slice(9)] = v;
+const meshyBarriers = new MeshyBarriers({ models: barrierModels });
 // Send every train texture to the GPU once loaded, so a car type seen for the first time
 // (often deep in a run, in a new area) doesn't stall a frame while it uploads.
 trains.loaded.then(() => { for (const m of Object.values(trains.meshes)) if (m.material.map) renderer.initTexture(m.material.map); });
@@ -396,6 +400,10 @@ function makeBarrier(type, theme) {
     if (glowMake) grp.add(new THREE.Mesh(cached(kind + 'g', glowMake), P.glowVC));
     return grp;
   });
+  // The Meshy barrier for this holiday, once it has loaded; the built-in one until then.
+  const fancy = meshyBarriers.get(kind);
+  if (fancy && !g.userData.fancy) { g.userData.fancy = new THREE.Mesh(fancy.geo, fancy.mat); g.add(g.userData.fancy); }
+  for (const c of g.children) c.visible = fancy ? c === g.userData.fancy : true;
   g.userData.kind = kind;
   return g;
 }
