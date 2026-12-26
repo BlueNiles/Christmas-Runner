@@ -128,6 +128,10 @@ export class PartyClient {
     await DB.put(`rooms/${this.code}/hitres/${this.meta?.raceNo || 0}/${this.uid}_${this._m}`, { hit: hitKey, r }).catch(() => {});
   }
 
+  // Stop the race for everyone (someone started it before all were in, or the others left).
+  // The room goes back to the lobby; every phone still in that race drops back to the room.
+  async stopRace() { await DB.patch(`rooms/${this.code}/meta`, { state: 'lobby' }); }
+
   async markDone() { if (this.meta?.state !== 'done') await DB.patch(`rooms/${this.code}/meta`, { state: 'done' }).catch(() => {}); }
 }
 

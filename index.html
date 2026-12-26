@@ -266,6 +266,9 @@
     .race-count { position: fixed; inset: 0; z-index: 6; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none;
       background: radial-gradient(circle, #0008, transparent 70%); color: #ffd23f; }
     .race-count.hidden { display: none; }
+    .stop-btn { background: #d84a3a; color: #fff; margin-top: 10px; }
+    .stop-btn.hidden { display: none; }
+    #rc-stop { pointer-events: auto; margin-top: 22px; font-size: 15px; }
     #race-count-n { font: italic 900 clamp(120px, 40vw, 260px)/1 system-ui, sans-serif; text-shadow: 0 10px 0 #e2541b, 0 20px 40px #000a; }
     #race-count small { font: 800 20px system-ui, sans-serif; color: #fff; margin-top: 16px; }
     #race-res { z-index: 5; justify-content: flex-start; overflow-y: auto; padding-top: max(40px, env(safe-area-inset-top)); }
@@ -435,6 +438,7 @@
         <button class="btn small" data-mode="timed">&#127968; Race home</button>
         <button class="btn small secondary" data-mode="last">&#127942; Last one standing</button>
       </div>
+      <button class="btn small stop-btn hidden" id="pt-stop" type="button">&#9209;&#65039; Stop this race and start over</button>
       <button class="btn small" id="pt-items" title="Mystery boxes on the track give items to throw at the runner ahead">&#127873; Throwing items: ON</button>
       <p class="subtitle pt-small" id="pt-board-h">Tonight's best</p>
       <div class="sc-list" id="pt-board"></div>
@@ -442,12 +446,13 @@
     </div>
     <button class="btn secondary" id="pt-leave">Back</button>
   </div>
-  <div class="race-count hidden" id="race-count"><div id="race-count-n">3</div><small id="race-count-mode"></small></div>
+  <div class="race-count hidden" id="race-count"><div id="race-count-n">3</div><small id="race-count-mode"></small><button class="btn small stop-btn" id="rc-stop" type="button">&#9209;&#65039; Stop &mdash; not everyone's in</button></div>
   <div class="overlay hidden" id="race-res">
     <div class="title" id="rr-title" style="font-size: clamp(34px, 8vw, 60px)">TIME'S UP!</div>
     <p class="subtitle" id="rr-sub"></p>
     <div class="sc-list" id="rr-list"></div>
     <button class="btn" id="rr-back">Back to the room</button>
+    <button class="btn small stop-btn hidden" id="rr-stop" type="button">&#9209;&#65039; Stop the race for everyone</button>
     <button class="btn secondary small" id="rr-home">Main menu</button>
   </div>
   <div id="toast"></div>
