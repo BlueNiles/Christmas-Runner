@@ -2,7 +2,7 @@
 // Code (the page and its scripts) comes from the network first, so updates show up straight
 // away, and from the cache when offline. Models, pictures and sounds come from the cache and
 // are refreshed in the background. High scores always go to the network.
-const VERSION = '671b821447';
+const VERSION = 'b643c6c73d';
 const CACHE = 'holiday-rush-' + VERSION;
 const FILES = [
  "./",
@@ -24,6 +24,10 @@ const FILES = [
  "assets/maria.glb",
  "assets/miles.glb",
  "assets/nicole.glb",
+ "assets/obstacles/newyear-high.glb",
+ "assets/obstacles/newyear-low.glb",
+ "assets/obstacles/powwow-high.glb",
+ "assets/obstacles/powwow-low.glb",
  "assets/perro.glb",
  "assets/pillo.glb",
  "assets/player.glb",
@@ -60,6 +64,12 @@ const FILES = [
  "assets/trains/jungle-coach.glb",
  "assets/trains/jungle-engine.glb",
  "assets/trains/jungle-freight.glb",
+ "assets/trains/newyear-coach.glb",
+ "assets/trains/newyear-engine.glb",
+ "assets/trains/newyear-freight.glb",
+ "assets/trains/powwow-coach.glb",
+ "assets/trains/powwow-engine.glb",
+ "assets/trains/powwow-freight.glb",
  "assets/trains/space-coach.glb",
  "assets/trains/space-engine.glb",
  "assets/trains/space-freight.glb",
@@ -80,6 +90,7 @@ const FILES = [
  "src/landmark.js",
  "src/leaderboard.js",
  "src/main.js",
+ "src/meshyobstacles.js",
  "src/missions.js",
  "src/music.js",
  "src/outfits.js",
