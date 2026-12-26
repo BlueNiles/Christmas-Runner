@@ -81,11 +81,16 @@ export function weekKey(d = new Date()) {
 const val = (v) => (typeof v === 'number' ? (Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v }) : { stringValue: String(v) });
 const unval = (f) => Object.fromEntries(Object.entries(f || {}).map(([k, v]) => [k, v.integerValue !== undefined ? +v.integerValue : v.doubleValue ?? v.stringValue ?? v.timestampValue]));
 
+// Fresh start: the boards were cleared on 25 Dec 2026, 9 pm Central. Scores from before
+// then are no longer shown, and new runs are saved as new entries (pid + FRESH), because the
+// database rules only ever let a stored score go up.
+export const FRESH_AT = Date.parse('2026-12-26T03:00:00Z');
+const FRESH = 'x1';
 // A short id made from the player's name, so several people sharing a device keep separate scores.
 export const pidOf = (name) => (String(name).toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '').slice(0, 16) || 'player');
 
 async function writeBest(collection, rec, auth) {
-  const pid = pidOf(rec.name);
+  const pid = pidOf(rec.name) + FRESH; // names are at most 12 letters, so this stays within 16
   const docName = `projects/${FIREBASE.projectId}/databases/(default)/documents/${collection}/${auth.uid}_${rec.character}_${pid}`;
   const fields = {
     name: val(rec.name), score: val(Math.floor(rec.score)), character: val(rec.character), holiday: val(rec.holiday),
@@ -126,9 +131,11 @@ export async function top(which = 'all', limit = 10) {
   const collectionId = which === 'week' ? weekKey() : 'scores';
   const r = await fetch(`${base()}:runQuery`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ structuredQuery: { from: [{ collectionId }], orderBy: [{ field: { fieldPath: 'score' }, direction: 'DESCENDING' }], limit: 60 } }) });
+    body: JSON.stringify({ structuredQuery: { from: [{ collectionId }], orderBy: [{ field: { fieldPath: 'score' }, direction: 'DESCENDING' }], limit: 300 } }) });
   if (!r.ok) throw new Error('scores ' + r.status);
-  const rows = (await r.json()).filter((x) => x.document).map((x) => unval(x.document.fields));
+  const rows = (await r.json()).filter((x) => x.document).map((x) => unval(x.document.fields))
+    .filter((row) => String(row.pid || '').endsWith(FRESH) && Date.parse(row.at) >= FRESH_AT)
+    .map((row) => ({ ...row, pid: row.pid.slice(0, -FRESH.length) }));
   const seen = new Set(), out = [];
   for (const row of rows) { const who = row.uid + '/' + (row.pid || ''); if (seen.has(who)) continue; seen.add(who); out.push(row); if (out.length >= limit) break; }
   return out;
