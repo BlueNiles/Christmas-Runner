@@ -25,6 +25,7 @@ import { Finale } from './finale.js';
 import { makeArmsUpClip } from './cheerpose.js';
 import * as P from './props.js';
 import * as AP from './areaprops.js';
+import * as FP from './festprops.js';
 import { addWatch, addShirtFlutter, updateShirtFlutter, cruzRegions } from './cruz.js';
 
 // =====================================================================
@@ -198,6 +199,8 @@ const MAT = {
   trainsDead: [0xd6246e, 0x16a0a8, 0x7a2bb0, 0xf2a33a].map(lambert),
   trainsThanksgiving: [0x8a4a22, 0xc98a4a, 0x6a7a4a, 0xa84a2a].map(lambert),
   trainsEaster: [0xff9ec7, 0x9fd8ff, 0xfff08a, 0xb8f59a, 0xd6b0ff].map(lambert),
+  trainsNewyear: [0x1b2450, 0x2a1a4a, 0x3a3a5a, 0x16163a].map(lambert),
+  trainsPowwow: [0x2ac4b8, 0xd8342a, 0x2a5ad8, 0xe8a020, 0x8a4a2a].map(lambert),
   // built-in fallback runner
   hoodie: lambert(0xff7a1a),
   pants: lambert(0x2b4c8c),
@@ -360,7 +363,7 @@ function makeTrain(L, withRamp, moving, theme) {
   });
   const [body, detail, ramp] = g.children;
   body.geometry = cached('tb' + L, () => P.trainBodyGeo(L));
-  body.material = pickAny({ christmas: MAT.trainsChristmas, dead: MAT.trainsDead, thanksgiving: MAT.trainsThanksgiving, easter: MAT.trainsEaster }[theme] || MAT.trainsHalloween);
+  body.material = pickAny({ christmas: MAT.trainsChristmas, dead: MAT.trainsDead, thanksgiving: MAT.trainsThanksgiving, easter: MAT.trainsEaster, newyear: MAT.trainsNewyear, powwow: MAT.trainsPowwow }[theme] || MAT.trainsHalloween);
   detail.geometry = cached(`td${L}${theme}${moving}`, () => P.trainDetailGeo(L, theme, moving));
   // The Meshy trains when they have loaded; the simple box trains until then.
   const fancy = trains.build(g, L, moving, theme);
@@ -377,6 +380,8 @@ const BARRIERS = {
   thanksgiving: { low: P.lowThanksGeo, high: P.highThanksGeo },
   christmas: { low: P.lowChristmasGeo, high: P.highChristmasGeo, highGlow: P.highChristmasGlowGeo },
   easter: { low: P.lowEasterGeo, high: P.highEasterGeo },
+  newyear: { low: FP.lowNewYearGeo, high: FP.highNewYearGeo },
+  powwow: { low: FP.lowPowwowGeo, high: FP.highPowwowGeo },
   jungle: { low: AP.lowJungleGeo, high: AP.highJungleGeo },
   desert: { low: AP.lowDesertGeo, high: AP.highDesertGeo },
   space: { low: AP.lowSpaceGeo, lowGlow: AP.lowSpaceGlowGeo, high: AP.highSpaceGeo, highGlow: AP.highSpaceGlowGeo },
@@ -403,11 +408,13 @@ const coinBatches = {
   corn: new THREE.InstancedMesh(P.candyCornGeo(), P.litVC, COIN_CAP),
   cane: new THREE.InstancedMesh(P.caneGeo(1.15), P.litVC, COIN_CAP),
   egg: new THREE.InstancedMesh(P.eggCoinGeo(), P.litVC, COIN_CAP),
+  star: new THREE.InstancedMesh(FP.starCoinGeo(), P.litVC, COIN_CAP),
+  medallion: new THREE.InstancedMesh(FP.medallionCoinGeo(), P.litVC, COIN_CAP),
   banana: new THREE.InstancedMesh(AP.bananaCoinGeo(), P.litVC, COIN_CAP),
   nugget: new THREE.InstancedMesh(AP.nuggetCoinGeo(), P.litVC, COIN_CAP),
   crystal: new THREE.InstancedMesh(AP.crystalCoinGeo(), P.litVC, COIN_CAP),
 };
-const COIN_KIND = { halloween: 'candy', dead: 'skull', thanksgiving: 'corn', christmas: 'cane', easter: 'egg', jungle: 'banana', desert: 'nugget', space: 'crystal' };
+const COIN_KIND = { halloween: 'candy', dead: 'skull', thanksgiving: 'corn', powwow: 'medallion', christmas: 'cane', newyear: 'star', easter: 'egg', jungle: 'banana', desert: 'nugget', space: 'crystal' };
 const COIN_HOLIDAY = Object.fromEntries(Object.entries(COIN_KIND).map(([h, k]) => [k, h]));
 // Visible candy is kept packed at the front of each batch (mesh.count), so the
 // GPU only draws real sweets.
@@ -828,23 +835,40 @@ const coins = [];
 ui.best.textContent = `BEST ${G.best}`;
 
 // ---------------------------------------------------------------- start at a holiday you've reached
-const REACH_KEY = 'holidayRushReached', START_KEY = 'holidayRushStart';
+// Saved by holiday id (older saves used positions in the list before New Year's and the
+// Powwow were added, so those are translated once with the old order).
+const REACH_KEY = 'holidayRushReachedIds', START_KEY = 'holidayRushStartId';
+const OLD_ORDER = ['halloween', 'dead', 'thanksgiving', 'christmas', 'easter', 'jungle', 'desert', 'space'];
+const idxOf = (id) => HOLIDAYS.findIndex((h) => h.id === id);
 const startPick = {
-  reached: (() => { try { return new Set(JSON.parse(localStorage.getItem(REACH_KEY)) || [0]); } catch { return new Set([0]); } })(),
-  index: (() => { const v = +localStorage.getItem(START_KEY); return Number.isInteger(v) && v >= 0 && v < HOLIDAYS.length ? v : 0; })(),
+  reached: (() => {
+    try {
+      const ids = JSON.parse(localStorage.getItem(REACH_KEY) || 'null')
+        || (JSON.parse(localStorage.getItem('holidayRushReached') || '[0]')).map((i) => OLD_ORDER[i]).filter(Boolean);
+      return new Set(ids.map(idxOf).filter((i) => i >= 0).concat(0));
+    } catch { return new Set([0]); }
+  })(),
+  index: (() => {
+    try {
+      const id = localStorage.getItem(START_KEY) ?? OLD_ORDER[+localStorage.getItem('holidayRushStart')];
+      const i = idxOf(id); return i >= 0 ? i : 0;
+    } catch { return 0; }
+  })(),
 };
+const saveReached = () => { try { localStorage.setItem(REACH_KEY, JSON.stringify([...startPick.reached].map((i) => HOLIDAYS[i].id))); } catch { /* private mode */ } };
 if (!startPick.reached.has(startPick.index)) startPick.index = 0;
 function markReached(i) {
   if (startPick.reached.has(i)) return;
   startPick.reached.add(i);
-  try { localStorage.setItem(REACH_KEY, JSON.stringify([...startPick.reached])); } catch { /* private mode */ }
+  saveReached();
   renderStartPicker();
   toast(toastEl, { text: `${HOLIDAYS[i].name} unlocked! Start there from the menu next time.` });
 }
 function renderStartPicker() {
   const el = document.getElementById('start-holiday');
   if (!el) return;
-  const icons = ['\u{1F383}', '\u{1F480}', '\u{1F983}', '\u{1F384}', '\u{1F430}', '\u{1F334}', '\u{1F3DC}\u{FE0F}', '\u{1F680}'];
+  const ICON = { halloween: '\u{1F383}', dead: '\u{1F480}', thanksgiving: '\u{1F983}', powwow: '\u{1F941}', christmas: '\u{1F384}', newyear: '\u{1F386}', easter: '\u{1F430}', jungle: '\u{1F334}', desert: '\u{1F3DC}\u{FE0F}', space: '\u{1F680}' };
+  const icons = HOLIDAYS.map((h) => ICON[h.id] || '\u{2B50}');
   el.innerHTML = HOLIDAYS.map((h, i) => {
     const open = startPick.reached.has(i), on = i === startPick.index;
     return `<button class="sh${on ? ' on' : ''}" data-i="${i}" ${open ? '' : 'disabled'} aria-pressed="${on}" title="${open ? 'Start in ' + h.name : 'Reach ' + h.name + ' to start there'}">` +
@@ -858,7 +882,7 @@ document.getElementById('start-holiday')?.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-i]');
   if (!b || b.disabled) return;
   startPick.index = +b.dataset.i;
-  try { localStorage.setItem(START_KEY, String(startPick.index)); } catch { /* private mode */ }
+  try { localStorage.setItem(START_KEY, HOLIDAYS[startPick.index].id); } catch { /* private mode */ }
   renderStartPicker();
 });
 document.getElementById('start-holiday')?.addEventListener('pointerdown', (e) => e.stopPropagation());

@@ -1,6 +1,6 @@
 // The run goes through the year's holidays in calendar order, then three adventure
-// areas, then starts over: Halloween → Day of the Dead → Thanksgiving → Christmas →
-// Easter → Jungle → Desert → Space → ...
+// areas, then starts over: Halloween → Day of the Dead → Thanksgiving → Powwow →
+// Christmas → New Year's → Easter → Jungle → Desert → Space → ...
 // Each holiday is HOLIDAY.length metres long. Near its end the street gradually
 // turns into the next holiday, and the family house stands at the very end:
 // the runner goes in, and comes back out into the next holiday.
@@ -8,7 +8,9 @@ export const HOLIDAYS = [
   { id: 'halloween', name: 'Halloween', color: '#ffcf70' },
   { id: 'dead', name: 'Day of the Dead', color: '#ff8fd8' },
   { id: 'thanksgiving', name: 'Thanksgiving', color: '#ffb35c' },
+  { id: 'powwow', name: 'Powwow', color: '#5ee0d2' },
   { id: 'christmas', name: 'Christmas', color: '#d1f6ff' },
+  { id: 'newyear', name: "New Year's", color: '#ffd76a' },
   { id: 'easter', name: 'Easter', color: '#c9f59a' },
   // adventure areas: reached through a tunnel instead of the family house
   { id: 'jungle', name: 'The Jungle', short: 'Jungle', color: '#8df07a', area: true },
@@ -78,4 +80,4 @@ export function tunnelNear(d) {
   return { n, at, start: at - TUNNEL.before, end: at + TUNNEL.after };
 }
 // How "Christmassy" (snowy) a distance is: drives snow on roofs, fences and the house.
-export const snowAt = (distance) => holidayWeights(distance).christmas;
+export const snowAt = (distance) => { const w = holidayWeights(distance); return w.christmas + w.newyear * 0.6; }; // New Year's keeps a frosting of snow

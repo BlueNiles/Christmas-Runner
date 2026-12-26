@@ -21,7 +21,7 @@ try:
     pg.click('#party-btn'); pg.click('#pt-make', force=True); pg.wait_for_function("__game.party.code", timeout=10000)
     time.sleep(1.5); pg.locator("[data-mode=timed]").dispatch_event("click"); pg.wait_for_function("__game.race.started", timeout=20000)
     home = pg.evaluate("__game.finale.home")
-    check('the race home ends at the Christmas house', home == 3190, home)
+    check("the race home ends at the New Year's house", home == 4790, home)
     pg.evaluate(f"__game.invincible = true; __game.teleport({home - 160}, true)")
     pg.wait_for_function("__game.G.state === 'finale'", timeout=60000)
     shots = []

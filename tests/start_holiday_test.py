@@ -12,7 +12,7 @@ with sync_playwright() as p:
     check('picker hidden for a new player', pg.locator('#start-wrap.hidden').count() == 1)
     pg.evaluate("__game.testStartAt(3)")
     check('picker shows after unlocking', pg.locator('#start-wrap:not(.hidden)').count() == 1)
-    check('locked holidays are disabled', pg.locator('.sh:disabled').count() == 6, pg.locator('.sh:disabled').count())
+    check('locked holidays are disabled', pg.locator('.sh:disabled').count() == 8, pg.locator('.sh:disabled').count())
     pg.screenshot(path='/tmp/startpick.png')
     pg.evaluate("__game.invincible = true; __game.start()"); pg.wait_for_function("__game.G.state==='playing'")
     time.sleep(2)
@@ -22,7 +22,7 @@ with sync_playwright() as p:
     pg.screenshot(path='/tmp/startxmas.png')
     # run on through the house at the end of Christmas -> Easter unlocks
     pg.evaluate("__game.quitToMenu()"); time.sleep(0.3)
-    pg.evaluate("localStorage.removeItem('holidayRushReached')")
+    pg.evaluate("localStorage.removeItem('holidayRushReached'); localStorage.removeItem('holidayRushReachedIds'); localStorage.removeItem('holidayRushStartId')")
     pg.reload(); pg.wait_for_function("window.__game && __game.model.status==='ready'", timeout=120000)
     pg.evaluate("__game.invincible = true; __game.start()"); pg.wait_for_function("__game.G.state==='playing'")
     pg.evaluate("__game.teleport(700, true); __game.timeScale = 3")

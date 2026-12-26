@@ -335,8 +335,8 @@ export function trainBodyGeo(L) {
 // Unlit details: undercarriage, windows, roof and lights.
 export function trainDetailGeo(L, theme, moving) {
   const g = new Geo();
-  const christmas = theme === 'christmas';
-  const win = christmas ? 0xffe2a0 : 0xbfe86a;
+  const christmas = theme === 'christmas', newyear = theme === 'newyear', powwow = theme === 'powwow';
+  const win = christmas || newyear || powwow ? 0xffe2a0 : 0xbfe86a;
   const dark = 0x15141b;
   g.add(BOX, dark, [0, 0.175, -L / 2], [TRAIN_W - 0.3, 0.35, L - 0.6]);
   for (const s of [-1, 1]) {
@@ -351,6 +351,17 @@ export function trainDetailGeo(L, theme, moving) {
     const cols = [0xff4a4a, 0xffd24a, 0x4ad2ff, 0x6aff7a];
     let i = 0;
     for (let z = -0.3; z > -L; z -= 0.9) for (const s of [-1, 1]) g.add(SPH_LO, cols[i++ % 4], [s * (TRAIN_W / 2 + 0.03), TRAIN_H - 0.12, z], [0.06, 0.08, 0.06]);
+  } else if (newyear) {
+    // gold trim and gold and silver party lights along the roof
+    g.add(BOX, 0xffcf4a, [0, TRAIN_H + 0.04, -L / 2], [TRAIN_W - 0.2, 0.08, L - 0.3]);
+    const cols = [0xffcf4a, 0xdfe6ee, 0xff4ab0, 0x4ac8ff];
+    let i = 0;
+    for (let z = -0.3; z > -L; z -= 0.9) for (const s of [-1, 1]) g.add(SPH_LO, cols[i++ % 4], [s * (TRAIN_W / 2 + 0.03), TRAIN_H - 0.12, z], [0.06, 0.08, 0.06]);
+  } else if (powwow) {
+    // a painted band of bright geometric blocks along each side
+    const cols = [0x2ac4b8, 0xffc21a, 0xd8342a, 0xf6f2ea, 0x2a5ad8];
+    for (const s of [-1, 1]) for (let i = 0, z = -0.6; z > -L + 0.8; z -= 0.8, i++) g.add(BOX, cols[i % cols.length], [s * (TRAIN_W / 2 + 0.012), 1.45, z], [0.02, 0.36, 0.62]);
+    g.add(BOX, 0x1c1a1e, [0, TRAIN_H - 0.02, -L / 2], [TRAIN_W - 0.3, 0.05, L - 0.4]);
   } else {
     // jack-o'-lantern face on the cab front
     g.add(BOX, 0x0f0c10, [0, TRAIN_H - 0.02, -L / 2], [TRAIN_W - 0.3, 0.05, L - 0.4]);

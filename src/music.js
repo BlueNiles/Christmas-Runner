@@ -47,6 +47,22 @@ export const SONGS = {
     melody: `F5 E5 F5 A5 C6 - A5 F5   G5 F5 E5 D5 C5 - - .   D5 - F5 - Bb5 - A5 G5   A5 G5 F5 - C5 - F5 .
              A5 - A5 G5 F5 - A5 -   G5 - E5 - C5 D5 E5 G5   Bb5 A5 G5 F5 E5 - G5 -   F5 - C5 - F5 - - .`,
   },
+  powwow: { // "Gathering Day" (an original tune: a steady big-drum beat under a bright melody)
+    bpm: 124, steps: 8, lead: { wave: 'whistle', vol: 0.055, a: 0.03, d: 0.12, s: 0.75, vib: 5 },
+    arpWave: 'pluck', arpVol: 0.035, bassWave: 'triangle', bassVol: 0.07,
+    chords: 'Am Am C G Am F G Am', bass: 'R...R.5.', arp: '0.2.1.2.',
+    drums: { tom: 'x.x.x.x.', tomHi: '.x...x..', shaker: 'xxxxxxxx' },
+    melody: `A5 - A5 - C6 - A5 G5   E5 - G5 - A5 - - .   C6 - D6 C6 A5 - G5 -   G5 - E5 - D5 - - .
+             E5 - G5 A5 C6 - A5 -   F5 - A5 - C6 - D6 -   E6 - D6 C6 A5 - G5 E5   A5 - - - E5 - A5 .`,
+  },
+  newyear: { // "Midnight Countdown"
+    bpm: 150, steps: 8, lead: { wave: 'square', vol: 0.045, a: 0.005, d: 0.16, s: 0.5, cut: 4200 },
+    arpWave: 'triangle', arpVol: 0.03, bassWave: 'triangle', bassVol: 0.07,
+    chords: 'C G Am F C G F G', bass: 'R.R.5.R.', arp: '0123.21.',
+    drums: { kick: 'x...x...', snare: '..x...x.', hat: 'x.x.x.x.', clap: '......x.' }, bell: true,
+    melody: `G5 - C6 - G5 - E5 G5   D6 - B5 - G5 - - .   E5 - A5 - C6 - B5 A5   F5 - A5 - C6 - - .
+             C6 - B5 - A5 - G5 -   G5 A5 B5 - D6 - B5 -   A5 - G5 - F5 - A5 -   G5 - - - C6 - - .`,
+  },
   christmas: { // "Sleigh Lights"
     bpm: 160, steps: 8, lead: { wave: 'triangle', vol: 0.07, a: 0.005, d: 0.25, s: 0.4, cut: 6000 },
     arpWave: 'square', arpVol: 0.014, bassWave: 'triangle', bassVol: 0.068,
