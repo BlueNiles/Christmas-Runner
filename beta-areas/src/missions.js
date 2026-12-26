@@ -36,11 +36,21 @@ const HOLIDAY_MISSIONS = {
   thanksgiving: [
     { ev: 'coin', n: 50, text: 'Collect 50 candy corns' },
     { ev: 'clearLow', n: 10, text: 'Jump over 10 hay bales' },
+    { ev: 'house', n: 1, text: 'Reach the Powwow' },
+  ],
+  powwow: [
+    { ev: 'coin', n: 50, text: 'Collect 50 beadwork medallions' },
+    { ev: 'clearHigh', n: 8, text: 'Slide under 8 powwow gates' },
     { ev: 'house', n: 1, text: 'Reach Christmas' },
   ],
   christmas: [
     { ev: 'coin', n: 50, text: 'Collect 50 candy canes' },
     { ev: 'roof', n: 5, text: 'Land on 5 Christmas trains' },
+    { ev: 'house', n: 1, text: "Reach New Year's" },
+  ],
+  newyear: [
+    { ev: 'coin', n: 50, text: 'Collect 50 gold stars' },
+    { ev: 'clearLow', n: 10, text: 'Jump over 10 party tables' },
     { ev: 'house', n: 1, text: 'Reach Easter' },
   ],
   easter: [

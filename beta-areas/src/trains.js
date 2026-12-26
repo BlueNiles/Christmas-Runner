@@ -11,6 +11,7 @@ const TYPES = ['engine', 'coach', 'freight'];
 const MAX_CARS = 40; // per car type
 // Holidays without their own Meshy set borrow cars that fit (null: simple box trains).
 const BORROW = {
+  powwow: null, newyear: null, // the simple trains, painted for the season (see props.trainDetailGeo)
   thanksgiving: { engine: 'halloween-engine', coach: 'halloween-freight', freight: 'halloween-freight' },
 };
 

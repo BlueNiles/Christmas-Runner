@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as P from './props.js';
 import * as A from './areaprops.js';
+import * as F from './festprops.js';
 
 import { holidayAt, holidayWeights, snowAt, HOLIDAYS } from './holidays.js';
 
@@ -46,6 +47,18 @@ const LOOK = {
     lawn: C(0x8fd06a), path: C(0xe6ddd0), bed: C(0x9a8a7a), gravel: C(0xd8d0c2), ramp: C(0xe8dcef),
     moon: C(0xfff6c8), hills: C(0x6aa86a), moonSize: 46, moonY: 80, stars: 0, glow: 0.45, sun: 1,
   },
+  powwow: { // a bright, golden late-autumn afternoon at the festival grounds
+    skyTop: C(0x3a8ad8), skyBottom: C(0xffd9a0), fog: C(0xe8c49a), fogNear: 36, fogFar: 150,
+    hemiSky: C(0xfff2dc), hemiGround: C(0x9a7a4a), hemiI: 2.0, moonLight: C(0xffe0b0), moonI: 2.0,
+    lawn: C(0xb8a85a), path: C(0xc8ac86), bed: C(0x8a6a4a), gravel: C(0xc0a888), ramp: C(0xc8a070),
+    moon: C(0xffe6a8), hills: C(0x9a6a4a), moonSize: 70, moonY: 40, stars: 0, glow: 0.55, sun: 1,
+  },
+  newyear: { // a clear, frosty midnight full of fireworks
+    skyTop: C(0x070a24), skyBottom: C(0x3a2a78), fog: C(0x2e2a5e), fogNear: 30, fogFar: 135,
+    hemiSky: C(0xe0dcff), hemiGround: C(0x6a6aa0), hemiI: 1.65, moonLight: C(0xe8e4ff), moonI: 1.6,
+    lawn: C(0xd8e2f2), path: C(0xb8c2d6), bed: C(0x6a7088), gravel: C(0xd6dcec), ramp: C(0xc0c8dc),
+    moon: C(0xf6f2ff), hills: C(0x24225a), moonSize: 34, moonY: 58, stars: 1, glow: 1.25, sun: 0,
+  },
   // ---- adventure areas
   jungle: {
     skyTop: C(0x2f8a7a), skyBottom: C(0xd2f0a8), fog: C(0x7ab08a), fogNear: 24, fogFar: 118,
@@ -74,6 +87,10 @@ const PAL = {
     door: [0x1d7a8a, 0x6a2c86, 0x9a3a2a], win: [0xffc46a, 0xffb04a, 0xffd88a], bulb: [0xff3fa4, 0xffc21a, 0x1dc6d6, 0x8a3fd1, 0xff6a1a] },
   thanksgiving: { house: [0xc98a4a, 0x8a5a3a, 0xd9c29a, 0xa84a2a, 0x6a7a4a, 0xe0b880], roof: [0x4a2e22, 0x5a3a2a, 0x3a3028],
     door: [0x7a2a1a, 0x3a4a2a, 0x5a3a22], win: [0xffc46a, 0xffd88a], bulb: [0xffa53a, 0xffd25a, 0xff7a2a] },
+  powwow: { house: [0xd8b48a, 0xe8d2b0, 0xb88a5a, 0xf0e2c8, 0xc89a6a, 0xa8b8a0], roof: [0x7a4a2a, 0x5a4a3a, 0x8a5a3a, 0x3a5a5a],
+    door: [0x2ac4b8, 0xd8342a, 0x2a5ad8, 0xffc21a], win: [0xfff2d0, 0xffe6b0], bulb: [0x2ac4b8, 0xd8342a, 0xffc21a, 0xff7a1a, 0x2a5ad8] },
+  newyear: { house: [0x2a3a6a, 0x3a2a5a, 0xe6e2f0, 0x4a4a5e, 0x1e2e4a, 0xd6d0e6], roof: [0x1a1a2e, 0x2a2440, 0x3a3a52],
+    door: [0xffcf4a, 0xc0c8d8, 0x7a4ad8, 0xff4ab0], win: [0xffe6a8, 0xfff2d0, 0xe6dcff], bulb: [0xffcf4a, 0xdfe6ee, 0x7a4ad8, 0xff4ab0, 0x4ac8ff] },
   easter: { house: [0xffd6e6, 0xd6efff, 0xfff4c2, 0xdcf5d0, 0xe8dcff, 0xffe6d0], roof: [0x9a7ab8, 0x6aa0c8, 0xd88aa8, 0x7ab88a],
     door: [0xff8ab8, 0x6ab0e8, 0xffd25a, 0x8ad07a], win: [0xfff8e0, 0xeaf6ff], bulb: [0xff9ec7, 0x9fd8ff, 0xfff08a, 0xb8f59a] },
 };
@@ -238,6 +255,49 @@ const batTex = () => spriteTexture((g, w, h) => {
     g.restore();
   }
 }, 128, 64);
+
+// Fireworks bursting high over the street (New Year's): a few shells at a time, each a
+// ball of sparks that spreads, droops and fades. All in one points draw.
+class Fireworks {
+  constructor(scene, map, shells = 6, sparks = 56) {
+    this.S = shells; this.N = sparks;
+    const n = shells * sparks;
+    this.pos = new Float32Array(n * 3); this.col = new Float32Array(n * 3);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('color', new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage));
+    this.mat = new THREE.PointsMaterial({ size: 1.6, map, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, sizeAttenuation: true });
+    this.points = new THREE.Points(g, this.mat); this.points.frustumCulled = false; this.points.visible = false;
+    scene.add(this.points);
+    this.dirs = Array.from({ length: n }, () => { const v = new THREE.Vector3().randomDirection(); return v.multiplyScalar(0.75 + Math.random() * 0.25); });
+    this.shells = Array.from({ length: shells }, (_, i) => ({ t: -i * 0.55, life: 2.2, c: new THREE.Color(), at: new THREE.Vector3(), size: 10 }));
+    this._c = new THREE.Color();
+  }
+  update(dt, camera, amount) {
+    this.points.visible = amount > 0.05;
+    if (!this.points.visible) return;
+    const cols = [0xffcf4a, 0xff4ab0, 0x4ac8ff, 0x8aff6a, 0xdfe6ee, 0xb07aff, 0xff7a3a];
+    for (let s = 0; s < this.S; s++) {
+      const sh = this.shells[s];
+      sh.t += dt;
+      if (sh.t > sh.life) { // a new shell somewhere up ahead
+        sh.t = -Math.random() * 0.8; sh.life = 1.8 + Math.random() * 0.8; sh.size = 8 + Math.random() * 7;
+        sh.c.set(cols[Math.floor(Math.random() * cols.length)]);
+        sh.at.set(camera.position.x + (Math.random() - 0.5) * 70, 26 + Math.random() * 18, camera.position.z - 60 - Math.random() * 70);
+      }
+      const k = Math.max(0, sh.t) / sh.life, spread = (1 - Math.pow(1 - Math.min(1, k * 1.6), 3)) * sh.size;
+      const fade = sh.t < 0 ? 0 : (1 - k) * (1 - k) * amount;
+      for (let i = 0; i < this.N; i++) {
+        const j = s * this.N + i, d = this.dirs[j];
+        this.pos[j * 3] = sh.at.x + d.x * spread; this.pos[j * 3 + 1] = sh.at.y + d.y * spread - k * k * 6; this.pos[j * 3 + 2] = sh.at.z + d.z * spread;
+        this._c.copy(sh.c).multiplyScalar(fade * (i % 5 === 0 ? 1.4 : 1));
+        this.col[j * 3] = this._c.r; this.col[j * 3 + 1] = this._c.g; this.col[j * 3 + 2] = this._c.b;
+      }
+    }
+    this.points.geometry.attributes.position.needsUpdate = true;
+    this.points.geometry.attributes.color.needsUpdate = true;
+  }
+}
 
 class Weather {
   constructor(scene, { count, map, colors, box, fall, sway, size, frames = 1, spin = 0, yMin = 0, flap = 0 }) {
@@ -444,6 +504,18 @@ export class World {
       tulips: new Batch(scene, P.tulipsGeo(), tint, 8, T),
       blossom: new Batch(scene, P.blossomTreeGeo(), tint, 4, T),
       bunny: new Batch(scene, P.bunnyGeo(), tint, 3, T),
+      // Powwow
+      arbor: new Batch(scene, F.arborGeo(), tint, 2, T),
+      drum: new Batch(scene, F.drumGeo(), tint, 4, T),
+      quilt: new Batch(scene, F.starQuiltGeo(), tint, 4, T),
+      ribbon2: new Batch(scene, F.ribbonPoleGeo(), tint, 8, T),
+      tent: new Batch(scene, F.vendorTentGeo(), tint, 3, T, { color: true }),
+      banner: new Batch(scene, F.bannerGeo(L), tint, 2, T),
+      // New Year's
+      balloons: new Batch(scene, F.balloonsGeo(), tint, 6, T),
+      hat: new Batch(scene, F.partyHatGeo(), tint, 10, T, { color: true }),
+      clock: new Batch(scene, F.countdownClockGeo(), tint, 3, T),
+      launcher: new Batch(scene, F.launcherGeo(), tint, 6, T),
       // Jungle
       jtree: new Batch(scene, A.jungleTreeGeo(), tint, 6, T),
       palm: new Batch(scene, A.palmGeo(), tint, 6, T),
@@ -470,6 +542,8 @@ export class World {
     this.blossoms = new Weather(scene, { count: 160, map: leafTex(), colors: [0xffb7d5, 0xffd4e6, 0xffffff], box: [26, 8, 60], fall: 0.6, sway: 1.8, size: 0.2, spin: 3 });
     this.jleaves = new Weather(scene, { count: 120, map: leafTex(), colors: [0x3fa646, 0x2f8a3a, 0x7ad05a, 0xc8e86a], box: [26, 8, 60], fall: 0.5, sway: 1.8, size: 0.3, spin: 2 });
     this.dust = new Weather(scene, { count: 220, map: snowTex(), colors: [0xf0d0a0, 0xe0b880, 0xffe6c0], box: [30, 4, 70], fall: 0.15, sway: 3.2, size: 0.09 });
+    this.confetti = new Weather(scene, { count: 170, map: leafTex(), colors: [0xffcf4a, 0xdfe6ee, 0xff4ab0, 0x4ac8ff, 0x7a4ad8], box: [26, 8, 60], fall: 0.8, sway: 1.6, size: 0.16, spin: 4 });
+    this.fireworks = new Fireworks(scene, spriteTexture((g, w) => { const r = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.3, 'rgba(255,255,255,.8)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, w, w); }, 32, 32));
     this.moondust = new Weather(scene, { count: 160, map: snowTex(), colors: [0xd8e4ff, 0xffffff, 0x9fd8ff], box: [30, 9, 70], fall: -0.12, sway: 0.5, size: 0.07 });
     // Earth, hanging in the black sky over the moon base
     this.earthMat = new THREE.MeshBasicMaterial({ map: A.earthTexture(), transparent: true, depthWrite: false, fog: false, opacity: 0 });
@@ -521,8 +595,16 @@ export class World {
         }
       }
       if (tileTheme === 'dead') put(this.b.papel, side * ex, 0, zCenter);
+      if (tileTheme === 'powwow') put(this.b.banner, side * ex, 0, zCenter);
+      if (tileTheme === 'newyear') { // gold and silver lights along the fence
+        for (let z = -L / 2 + 1; z < L / 2; z += 3) {
+          const c = F.NY_BALLOONS[Math.floor(r() * F.NY_BALLOONS.length)];
+          put(this.b.bulb, side * ex, 0.95, zCenter + z, 1, 1, 1, 0, c);
+          G.put(t, side * ex, 0.95, zCenter + z, c, 0.6);
+        }
+      }
       // street lamps
-      const lampC = { halloween: 0xffa04a, dead: 0xffb46a, thanksgiving: 0xffc27a, christmas: 0xffd28a, easter: 0xfff2c8, jungle: 0xffb05a, desert: 0xffd08a, space: 0x8ad8ff }[tileTheme];
+      const lampC = { halloween: 0xffa04a, dead: 0xffb46a, thanksgiving: 0xffc27a, powwow: 0xffd28a, christmas: 0xffd28a, newyear: 0xe8dcff, easter: 0xfff2c8, jungle: 0xffb05a, desert: 0xffd08a, space: 0x8ad8ff }[tileTheme];
       for (const lz of [-L / 4, L / 4]) {
         const lx = side * (ex + 2.8);
         put(this.b.lamp, lx, 0, zCenter + lz, 1, 1, 1, side > 0 ? -Math.PI / 2 : Math.PI / 2);
@@ -639,6 +721,23 @@ export class World {
           for (const pz of [-1.0, 1.0]) put(this.b.corn, wx(-0.4), 0, wz(du) + pz, 0.8, 0.8, 0.8, r() * 6);
           if (r() < 0.45) put(this.b.scarecrow, yardW(0.6), 0, otherSide, 1, 1, 1, ry);
           if (r() < 0.7) put(this.b.atree, yardW(0.85), 0, zc + (k ? -1 : 1) * (W / 2 + 1.5), 1, 0.9 + r() * 0.3, 1, r() * 6);
+        } else if (theme === 'newyear') {
+          const bz = otherSide, bx = yardW(0.35 + r() * 0.3);
+          put(this.b.balloons, bx, 0, bz, 1, 0.9 + r() * 0.3, 1, r() * 6);
+          if (r() < 0.55) put(this.b.clock, yardW(0.75), 0, wz(du + (du > 0 ? -2.4 : 2.4)), 1, 1, 1, ry);
+          for (let i = 0; i < 2 + (r() * 3 | 0); i++) {
+            const hs = 0.6 + r() * 0.5;
+            put(this.b.hat, yardW(0.05 + r() * 0.3), 0, wz((r() - 0.5) * W * 0.8), hs, hs, hs, r() * 6, pick(F.NY_BALLOONS, r), (r() - 0.5) * 0.3);
+          }
+          if (r() < 0.6) { const lx2 = yardW(0.6 + r() * 0.3), lz2 = wz((r() - 0.5) * W * 0.6); put(this.b.launcher, lx2, 0, lz2, 1, 1, 1, r() * 6); G.put(t, lx2, 0.8, lz2, 0xffcf4a, 0.9); }
+        } else if (theme === 'powwow') {
+          const yard = r();
+          if (yard < 0.38) put(this.b.arbor, yardW(0.5), 0, otherSide, 1, 1, 1, ry);
+          else if (yard < 0.62) put(this.b.tent, yardW(0.5), 0, otherSide, 1, 1, 1, ry, pick(F.PW_COLORS, r));
+          else put(this.b.drum, yardW(0.4), 0, otherSide, 1, 1, 1, r() * 6);
+          if (r() < 0.6) put(this.b.quilt, yardW(0.2), 0, wz(du + (du > 0 ? -2.2 : 2.2)), 1, 1, 1, ry);
+          for (const pz of [-1.3, 1.3]) put(this.b.ribbon2, wx(-0.6), 0, wz(du) + pz, 0.8, 0.8, 0.8, r() * 6);
+          if (r() < 0.5) put(this.b.atree, yardW(0.85), 0, zc + (k ? -1 : 1) * (W / 2 + 1.5), 1, 0.9 + r() * 0.3, 1, r() * 6);
         } else if (theme === 'easter') {
           if (r() < 0.7) put(this.b.blossom, yardW(0.8), 0, zc + (k ? -1 : 1) * (W / 2 + 1.5), 1, 0.9 + r() * 0.3, 1, r() * 6);
           if (r() < 0.5) put(this.b.bunny, yardW(0.4), 0, otherSide, 1, 1, 1, ry);
@@ -678,6 +777,10 @@ export class World {
       } else if (xt === 'thanksgiving' && roll < 0.8) {
         put(this.b.hay, lx, 0.03, lz, 0.8, 0.8, 0.8, -side * Math.PI / 2);
         put(this.b.pumpkin, lx, 0.6, lz, 0.5, 0.5, 0.5, r() * 6);
+      } else if (xt === 'newyear' && roll < 0.8) {
+        put(this.b.hat, lx, 0.04, lz, 0.5, 0.5, 0.5, r() * 6, pick(F.NY_BALLOONS, r));
+      } else if (xt === 'powwow' && roll < 0.7) {
+        put(this.b.ribbon2, lx, 0, lz, 0.7, 0.7, 0.7, r() * 6);
       } else if (xt === 'easter' && roll < 0.8) {
         put(this.b.egg, lx, 0.04, lz, 0.45, 0.45, 0.45, r() * 6, pick(P.EGG_COLORS, r));
       } else if (xt === 'jungle') {
@@ -797,7 +900,9 @@ export class World {
     this._o.set(camera.position.x * 0.5, 0, camera.position.z);
     const snowAmt = Math.min(1, Math.max(0, (w.christmas - 0.12) * 1.4));
     this.snow.update(t, this._o, snowAmt * 0.95, pixelScale);
-    this.leaves.update(t, this._o, Math.min(1, w.halloween + w.thanksgiving), pixelScale);
+    this.leaves.update(t, this._o, Math.min(1, w.halloween + w.thanksgiving + w.powwow * 0.6), pixelScale);
+    this.confetti.update(t, this._o, w.newyear * 0.9, pixelScale);
+    this.fireworks.update(dt, camera, w.newyear);
     this.bats.update(t, this._o, Math.max(0, w.halloween * 1.6 - 0.6) * 0.95, pixelScale);
     this.petals.update(t, this._o, w.dead, pixelScale);
     this.blossoms.update(t, this._o, w.easter, pixelScale);

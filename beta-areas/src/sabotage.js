@@ -12,6 +12,7 @@ import * as THREE from 'three';
 // what each season throws
 export const ITEMS = {
   web:       { icon: '\u{1F578}\u{FE0F}', name: 'spider web',  verb: 'tangled', kind: 'slow' },
+  popper:    { icon: '\u{1F389}', name: 'party popper', verb: 'popped', kind: 'splat', color: '#ffcf4a' },
   confetti:  { icon: '\u{1F38A}', name: 'confetti blast', verb: 'blasted', kind: 'splat', color: '#ff5ac8' },
   pie:       { icon: '\u{1F967}', name: 'pie',          verb: 'pied',    kind: 'splat', color: '#e8b46a' },
   snowball:  { icon: '\u{2744}\u{FE0F}', name: 'snowball', verb: 'hit',   kind: 'splat', color: '#ffffff' },
@@ -22,7 +23,7 @@ export const ITEMS = {
   snowstorm: { icon: '\u{1F328}\u{FE0F}', name: 'snowstorm', verb: 'snowed on', kind: 'splat', color: '#dff2ff', all: true },
   shield:    { icon: '\u{1F52E}', name: 'snow-globe shield', kind: 'shield' },
 };
-export const THEME_ITEM = { halloween: 'web', dead: 'confetti', thanksgiving: 'pie', christmas: 'snowball', easter: 'egg', jungle: 'banana', desert: 'tumbleweed', space: 'meteor' };
+export const THEME_ITEM = { halloween: 'web', dead: 'confetti', thanksgiving: 'pie', powwow: 'confetti', christmas: 'snowball', newyear: 'popper', easter: 'egg', jungle: 'banana', desert: 'tumbleweed', space: 'meteor' };
 
 export const RULES = {
   boxEvery: 150,   // metres between mystery boxes (at least)
