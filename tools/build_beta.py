@@ -35,17 +35,18 @@ tv = (root / 'tv.html').read_text().replace('<head>', head, 1)
 tv = tv.replace('src="vendor/qrcode/qrcode.js"', f'src="{name}/vendor/qrcode/qrcode.js"').replace('src="tv.js"', f'src="{name}/tv.js"')
 assert f'{name}/tv.js' in tv
 (out / 'tv.html').write_text(tv)
-# Snowball Arena: its own page, built the same way as the game's
-ar = (root / 'arena.html').read_text().replace('<head>', head, 1)
-ar = ar.replace("import('./src/arena.js')", "import(new URL('src/arena.js', location.href).href)")
-ar = re.sub(r'<script type="importmap">.*?</script>', '''<script>
-    (function () {
-      var v = new URL('../vendor/three/', location.href).href;
-      var s = document.createElement('script'); s.type = 'importmap';
-      s.textContent = JSON.stringify({ imports: { 'three': v + 'three.module.js', 'three/addons/': v + 'addons/' } });
-      document.currentScript.after(s);
-    })();
-  </script>''', ar, count=1, flags=re.S)
-assert 'importmap' in ar and "new URL('src/arena.js'" in ar
-(out / 'arena.html').write_text(ar)
+# Snowball Arena and Holiday Kart: pages of their own, built the same way as the game's
+for page in ('arena', 'kart'):
+  ar = (root / f'{page}.html').read_text().replace('<head>', head, 1)
+  ar = ar.replace(f"import('./src/{page}.js')", f"import(new URL('src/{page}.js', location.href).href)")
+  ar = re.sub(r'<script type="importmap">.*?</script>', '''<script>
+      (function () {
+        var v = new URL('../vendor/three/', location.href).href;
+        var s = document.createElement('script'); s.type = 'importmap';
+        s.textContent = JSON.stringify({ imports: { 'three': v + 'three.module.js', 'three/addons/': v + 'addons/' } });
+        document.currentScript.after(s);
+      })();
+    </script>''', ar, count=1, flags=re.S)
+  assert 'importmap' in ar and f"new URL('src/{page}.js'" in ar
+  (out / f'{page}.html').write_text(ar)
 print('built', out, sum(1 for _ in out.rglob('*') if _.is_file()), 'files')
