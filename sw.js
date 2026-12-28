@@ -2,7 +2,7 @@
 // Code (the page and its scripts) comes from the network first, so updates show up straight
 // away, and from the cache when offline. Models, pictures and sounds come from the cache and
 // are refreshed in the background. High scores always go to the network.
-const VERSION = '91f9fff34f';
+const VERSION = '86623b0e79';
 const CACHE = 'holiday-rush-' + VERSION;
 const FILES = [
  "./",
@@ -20,6 +20,14 @@ const FILES = [
  "assets/icons/icon-512.png",
  "assets/icons/maskable-512.png",
  "assets/isaiah.glb",
+ "assets/karts/k02.glb",
+ "assets/karts/k04.glb",
+ "assets/karts/k06.glb",
+ "assets/karts/k07.glb",
+ "assets/karts/k14.glb",
+ "assets/karts/k17.glb",
+ "assets/karts/k20.glb",
+ "assets/karts/k26.glb",
  "assets/lupe.glb",
  "assets/maria.glb",
  "assets/miles.glb",
@@ -46,6 +54,7 @@ const FILES = [
  "assets/portraits/Rico.webp",
  "assets/rico.glb",
  "assets/sounds/perro-bark.mp3",
+ "assets/tracks/neon.glb",
  "assets/trains/christmas-coach.glb",
  "assets/trains/christmas-engine.glb",
  "assets/trains/christmas-freight.glb",
@@ -88,6 +97,8 @@ const FILES = [
  "src/ghosts.js",
  "src/holidays.js",
  "src/jetpack.js",
+ "src/kart.js",
+ "src/kart_tracks.js",
  "src/landmark.js",
  "src/leaderboard.js",
  "src/main.js",
