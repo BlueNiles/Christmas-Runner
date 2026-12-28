@@ -246,6 +246,7 @@
     .who-guest input { flex: 1; min-width: 0; border-radius: 14px; border: 2px solid #ffffff40; background: #00000055; color: #fff; padding: 12px 14px; font: 700 17px system-ui, sans-serif; }
     .btn.small { padding: 10px 16px; font-size: 16px; animation: none; }
     .who-why { color: #ffb4a8; font: 700 14px system-ui, sans-serif; min-height: 1em; margin: 0; text-align: center; }
+    .arena-room { background: linear-gradient(180deg, #7cc8ff, #3a8fd8) !important; color: #fff !important; }
     .arena-btn { background: linear-gradient(180deg, #7cc8ff, #3a8fd8) !important; color: #fff !important; }
     .party-btn { background: linear-gradient(180deg, #ff5fa2, #d43a7f) !important; color: #fff !important; }
     #party { justify-content: flex-start; overflow-y: auto; padding-top: calc(max(10px, env(safe-area-inset-top)) + 54px); z-index: 4;
@@ -441,6 +442,8 @@
       <div class="pt-start">
         <button class="btn small" data-mode="timed">&#127968; Race home</button>
         <button class="btn small secondary" data-mode="last">&#127942; Last one standing</button>
+        <button class="btn small arena-room" data-arena="teams">&#10052;&#65039; Snowball Arena: teams</button>
+        <button class="btn small arena-room" data-arena="ffa">&#10052;&#65039; Snowball Arena: everyone</button>
       </div>
       <button class="btn small stop-btn hidden" id="pt-stop" type="button">&#9209;&#65039; Stop this race and start over</button>
       <button class="btn small" id="pt-items" title="Mystery boxes on the track give items to throw at the runner ahead">&#127873; Throwing items: ON</button>

@@ -16,6 +16,8 @@ export const MODES = {
   last: { label: 'Last one standing', secs: 600, blurb: 'One crash and you are out. The last runner going wins.' },
 };
 const LIVE_EVERY = 0.2; // seconds between position updates
+export const ARENA_SECS = 180; // a Snowball Arena round
+export const isArena = (meta) => !!meta && !meta.mode && (meta.state === 'countdown' || meta.state === 'done') && !!meta.raceNo;
 
 export class PartyClient {
   constructor({ onRoom = () => {}, onStatus = () => {} } = {}) {
@@ -79,13 +81,23 @@ export class PartyClient {
 
   // Anyone in the room (or the TV) can start a race.
   async startRace(mode = 'timed') {
-    const m = this.meta || {};
+    const m = this.meta || await DB.get(`rooms/${this.code}/meta`).catch(() => null) || {}; // (just joined: not here yet)
     const next = {
       state: 'countdown', mode, secs: MODES[mode].secs, raceNo: (m.raceNo || 0) + 1,
       seed: Math.floor(Math.random() * 2 ** 31), startAt: Math.round(DB.serverNow() + 6000),
       items: m.items !== false, // items stay on unless someone switched them off
     };
     await DB.patch(`rooms/${this.code}/meta`, next);
+  }
+
+  // Snowball Arena: a round for everyone in the room (a countdown with no race mode).
+  // `items` says teams (true) or everyone for themselves (false).
+  async startArena(teams = true) {
+    const m = this.meta || await DB.get(`rooms/${this.code}/meta`).catch(() => null) || {}; // (just joined: not here yet)
+    await DB.patch(`rooms/${this.code}/meta`, {
+      state: 'countdown', mode: null, secs: ARENA_SECS, raceNo: (m.raceNo || 0) + 1,
+      seed: Math.floor(Math.random() * 2 ** 31), startAt: Math.round(DB.serverNow() + 6000), items: !!teams,
+    });
   }
 
   // Called every frame during a race; sends at most 5 updates a second.

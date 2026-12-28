@@ -14,7 +14,7 @@ import { attachSkateboard, addCapBrim, makeRideBoard } from './skateboard.js';
 import { BoardPickups } from './powerup.js';
 import * as Scores from './leaderboard.js';
 import * as Players from './players.js';
-import { PartyClient, MODES, standings } from './party.js';
+import { isArena, PartyClient, MODES, standings } from './party.js';
 import { Ghosts } from './ghosts.js';
 import { OUTFITS, wearOutfit, outfitState } from './outfits.js';
 import { BonusHouses } from './bonushouses.js';
@@ -1658,9 +1658,20 @@ function renderLobby() {
   document.getElementById('pt-board-h').style.display = board.length ? '' : 'none';
   document.getElementById('pt-board').innerHTML = board.map((r, i) => `<div class="sc-row${i === 0 ? ' first' : ''}"><div class="sc-rank">${i === 0 ? '&#128081;' : i + 1}</div><img src="${portraitURL(r.runner)}" alt=""><div class="sc-name">${escHTML(r.name)}<small>${r.wins ? r.wins + ' win' + (r.wins > 1 ? 's' : '') + ' · ' : ''}${r.races} race${r.races > 1 ? 's' : ''}</small></div><div class="sc-score">${r.best}</div></div>`).join('');
 }
+// Snowball Arena started in the room: everyone not in the middle of something goes to the yard
+function goArena(meta) {
+  let seen = 0; try { seen = +sessionStorage.getItem('holidayRushArenaSeen') || 0; } catch { /* private mode */ }
+  if (meta.raceNo === seen || goArena.going) return false;
+  const endsAt = (meta.startAt || 0) + (meta.secs || 180) * 1000;
+  if (party.serverNow() > endsAt - 5000) return false;
+  goArena.going = true;
+  location.href = new URL(`arena.html?room=${party.code}`, location.href).href;
+  return true;
+}
 function onRoomChange(room) {
   const meta = room?.meta;
   if (!meta) return;
+  if (isArena(meta) && meta.state === 'countdown' && (G.state === 'menu' || (race.on && race.ended)) && goArena(meta)) return;
   if (race.on && race.started && !race.ended) sabIncoming(room);
   if (!partyEl.classList.contains('hidden')) renderLobby();
   // a new race while this phone still shows the last race's results: leave them and join in
@@ -1794,6 +1805,8 @@ partyEl.addEventListener('click', (e) => {
   e.stopPropagation();
   const b = e.target.closest('[data-mode]');
   if (b && party.code) party.startRace(b.dataset.mode).catch(() => toast(toastEl, { text: 'Could not start the race. Check the internet.' }));
+  const a = e.target.closest('[data-arena]');
+  if (a && party.code) party.startArena(a.dataset.arena === 'teams').catch(() => toast(toastEl, { text: 'Could not start. Check the internet.' }));
 });
 partyEl.addEventListener('pointerdown', (e) => e.stopPropagation());
 document.getElementById('pt-join-btn').addEventListener('click', (e) => { e.stopPropagation(); joinRoom(document.getElementById('pt-code').value); });

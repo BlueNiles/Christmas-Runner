@@ -1,4 +1,5 @@
-// Snowball Arena: a snowball fight in the family's front yard, against computer players.
+// Snowball Arena: a snowball fight in the family's front yard, alone against computer players
+// or with the family in a Play Together room (arena.html?room=ABCD).
 // A page of its own (arena.html) so the runner's code is untouched; it shares the family's
 // models, the house and the player's saved runner and name.
 import * as THREE from 'three';
@@ -6,6 +7,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { skinnedBounds } from './character.js';
 import { YARD_GROUPS } from './finale.js';
 import { makeArmsUpClip } from './cheerpose.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import * as DB from './rtdb.js';
 
 // ------------------------------------------------------------------ the family
 const PM = globalThis.__runnerPrivateModels || {};
@@ -240,48 +243,54 @@ function nameTag(text, color) {
   return sp;
 }
 
-const chars = [];
+// Everyone in the yard. In a room, each phone moves its own person ("local"); the room's host
+// phone also moves the computer players; everyone else is shown from what their phones send.
+let chars = [];
 const gltfCache = new Map();
 const loadGLTF = (url) => { if (!gltfCache.has(url)) gltfCache.set(url, loader.loadAsync(url)); return gltfCache.get(url); };
-async function loadChar(id, { bot }) {
-  const g = await loadGLTF(FAMILY[id].url);
-  const model = g.scene;
-  model.traverse((o) => { if (o.isMesh) { o.frustumCulled = false; if (o.material?.map) o.material.map.anisotropy = 4; } });
-  const holder = new THREE.Group(); holder.add(model); scene.add(holder);
-  const b = skinnedBounds(model), h = HEIGHT[id] || 1.72;
-  const s = h / Math.max(0.01, b.max.y - b.min.y);
-  model.scale.setScalar(s); model.position.y = -b.min.y * s;
+function makeChar(id, { name, bot, local, uid = null }) {
+  const holder = new THREE.Group(); scene.add(holder);
+  const h = HEIGHT[id] || 1.72;
   const shadow = new THREE.Mesh(shadowGeo, shadowMat); shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.02; holder.add(shadow);
   const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; holder.add(ring);
   const ice = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.56, h + 0.2, 10), iceMat); ice.position.y = (h + 0.2) / 2; ice.visible = false; holder.add(ice);
-  const throwP = throwPoses(model);
-  const mixer = new THREE.AnimationMixer(model);
-  const clips = g.animations || [];
-  const find = (...n) => clips.find((cl) => n.some((k) => cl.name.toLowerCase().includes(k)));
-  const isCheer = (cl) => /cheer|celebrat|victory|happy/i.test(cl.name);
-  const runClip = find('run', 'sprint', 'jog') || clips[0];
-  const rawIdle = find('idle');
-  // the Meshy idle looks around; keep heads facing forward
-  const idleClip = rawIdle && new THREE.AnimationClip(rawIdle.name, rawIdle.duration, rawIdle.tracks.filter((t) => !/(Neck|Head)\.quaternion$/.test(t.name)));
-  const acts = {};
-  if (runClip) { acts.run = mixer.clipAction(runClip); acts.run.timeScale = Math.min(1.25, 0.633 / runClip.duration * 1.15); acts.run.userData = { base: acts.run.timeScale }; }
-  if (idleClip) acts.idle = mixer.clipAction(idleClip);
-  let cheer = clips.find(isCheer);
-  if (cheer && cheer.duration > 6.5) { cheer = cheer.clone(); cheer.duration = 6.5; cheer.trim(); }
-  cheer ||= idleClip && makeArmsUpClip(model, idleClip);
-  if (cheer) acts.cheer = mixer.clipAction(cheer);
   const c = {
-    id, name: bot ? FAMILY[id].name : (me?.name || FAMILY[id].name), bot, holder, model, mixer, acts, cur: null, throwP,
+    id, name, bot, local, uid, holder, model: null, mixer: null, acts: {}, cur: null, throwP: null, ready: null,
     h, r: 0.42, pos: holder.position, vel: V(), yaw: 0, cool: bot ? Math.random() * 0.8 : 0, throwT: -1, pending: null,
-    stun: 0, hp: 0, frozen: false, frozenT: 0, thaw: 0, giant: false, team: 0, freezes: 0, hits: 0, gotHit: 0,
-    ring, ice, tag: null,
+    stun: 0, hp: 0, frozen: false, frozenT: 0, thaw: 0, giant: false, gotG: 0, team: 0, slot: 0, f: {}, hits: 0, gotHit: 0, tn: 0, last: null,
+    ring, ice, tag: null, gone: false,
+    net: { x: 0, z: 0, yaw: 0, tn: -1, seen: 0, has: false },
     ai: { think: 0.5 + Math.random(), target: null, strafe: Math.random() < 0.5 ? 1 : -1 },
   };
-  play(c, 'idle');
-  chars.push(c);
+  c.ready = loadGLTF(FAMILY[id].url).then((g) => {
+    if (!scene.children.includes(holder)) return c;     // removed before it loaded
+    const model = cloneSkinned(g.scene);
+    model.traverse((o) => { if (o.isMesh) { o.frustumCulled = false; if (o.material?.map) o.material.map.anisotropy = 4; } });
+    holder.add(model);
+    const b = skinnedBounds(model), s = h / Math.max(0.01, b.max.y - b.min.y);
+    model.scale.setScalar(s); model.position.y = -b.min.y * s;
+    c.model = model; c.throwP = throwPoses(model);
+    const mixer = new THREE.AnimationMixer(model), clips = g.animations || [];
+    const find = (...n) => clips.find((cl) => n.some((k) => cl.name.toLowerCase().includes(k)));
+    const isCheer = (cl) => /cheer|celebrat|victory|happy/i.test(cl.name);
+    const runClip = find('run', 'sprint', 'jog') || clips[0];
+    const rawIdle = find('idle');
+    // the Meshy idle looks around; keep heads facing forward
+    const idleClip = rawIdle && new THREE.AnimationClip(rawIdle.name, rawIdle.duration, rawIdle.tracks.filter((t) => !/(Neck|Head)\.quaternion$/.test(t.name)));
+    if (runClip) { c.acts.run = mixer.clipAction(runClip); c.acts.run.timeScale = Math.min(1.25, 0.633 / runClip.duration * 1.15); c.acts.run.userData = { base: c.acts.run.timeScale }; }
+    if (idleClip) c.acts.idle = mixer.clipAction(idleClip);
+    let cheer = clips.find(isCheer);
+    if (cheer && cheer.duration > 6.5) { cheer = cheer.clone(); cheer.duration = 6.5; cheer.trim(); }
+    cheer ||= idleClip && makeArmsUpClip(model, idleClip);
+    if (cheer) c.acts.cheer = mixer.clipAction(cheer);
+    c.mixer = mixer;
+    play(c, state === 'over' && winners.includes(c) ? 'cheer' : 'idle', 0);
+    return c;
+  });
   return c;
 }
+function dropChar(c) { scene.remove(c.holder); c.mixer?.stopAllAction(); }
 function play(c, name, fade = 0.2) {
   const next = c.acts[name] || c.acts.idle || c.acts.run;
   if (!next || c.cur === next) return;
@@ -289,10 +298,12 @@ function play(c, name, fade = 0.2) {
   if (c.cur) c.cur.crossFadeTo(next, fade, false);
   c.cur = next;
 }
-const enemies = (c) => chars.filter((o) => o !== c && (mode === 'ffa' || o.team !== c.team));
+const inPlay = (c) => !c.gone;
+const enemies = (c) => chars.filter((o) => o !== c && inPlay(o) && (mode === 'ffa' || o.team !== c.team));
+const freezesOf = (c) => chars.reduce((a, o) => a + (o.f[c.slot] || 0), 0);
 
 // ------------------------------------------------------------------ Perro
-const perro = { holder: null, mixer: null, on: false, next: 14, from: V(), to: V(), t: 0, len: 1 };
+const perro = { holder: null, mixer: null, on: false, next: 14, from: V(), to: V(), t: 0, len: 1, at: 0 };
 loadGLTF('assets/perro.glb').then((g) => {
   const model = g.scene; const holder = new THREE.Group(); holder.add(model); holder.visible = false; scene.add(holder);
   model.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
@@ -302,21 +313,23 @@ loadGLTF('assets/perro.glb').then((g) => {
   const run = (g.animations || []).find((cl) => /run|gallop|trot|walk/i.test(cl.name)) || g.animations?.[0];
   if (run) perro.mixer.clipAction(run).play();
 }).catch(() => {});
+function perroGo(from, to, at) {
+  perro.from.copy(from); perro.to.copy(to); perro.at = at; perro.t = 0; perro.len = from.distanceTo(to); perro.on = true;
+  if (perro.holder) { perro.holder.visible = true; perro.holder.rotation.y = Math.atan2(to.x - from.x, to.z - from.z); }
+  try { bark.currentTime = 0; bark.play().catch(() => {}); } catch { /* no sound */ }
+  popup('Perro!', '#ffd23f');
+}
 function updatePerro(dt) {
   if (!perro.holder) return;
   if (!perro.on) {
+    if (net.on && !net.host) return;               // the host phone decides when he runs
     perro.next -= dt;
     if (perro.next > 0) return;
     // dash across the yard from one side to the other, past someone
     const side = Math.random() < 0.5 ? -1 : 1, z1 = (Math.random() - 0.5) * 2 * (ARENA.halfZ - 1);
-    const aim = chars[Math.floor(Math.random() * chars.length)];
-    perro.from.set(side * (ARENA.halfX + 2), 0, z1);
-    perro.to.set(-side * (ARENA.halfX + 2), 0, aim ? aim.pos.z * 2 - z1 : -z1);
-    perro.to.z = THREE.MathUtils.clamp(perro.to.z, -ARENA.halfZ, ARENA.halfZ);
-    perro.t = 0; perro.len = perro.from.distanceTo(perro.to); perro.on = true; perro.holder.visible = true;
-    perro.holder.rotation.y = Math.atan2(perro.to.x - perro.from.x, perro.to.z - perro.from.z);
-    try { bark.currentTime = 0; bark.play().catch(() => {}); } catch { /* no sound */ }
-    popup('Perro!', '#ffd23f');
+    const live = chars.filter(inPlay), aim = live[Math.floor(Math.random() * live.length)];
+    const to = V().set(-side * (ARENA.halfX + 2), 0, THREE.MathUtils.clamp(aim ? aim.pos.z * 2 - z1 : -z1, -ARENA.halfZ, ARENA.halfZ));
+    perroGo(V().set(side * (ARENA.halfX + 2), 0, z1), to, net.on ? serverNow() : 0);
     return;
   }
   perro.t += dt * 8.5;
@@ -324,10 +337,10 @@ function updatePerro(dt) {
   perro.holder.position.lerpVectors(perro.from, perro.to, k);
   perro.mixer.update(dt * 1.6);
   for (const c of chars) {
-    if (c.frozen || c.stun > 0.9) continue;
+    if (!c.local || c.frozen || c.stun > 0.9 || !inPlay(c)) continue;
     if (Math.hypot(c.pos.x - perro.holder.position.x, c.pos.z - perro.holder.position.z) < 0.75) {
       c.stun = 1.3; c.vel.set(0, 0, 0); splat(chest(c).setY(0.4), 10); noise(0.25, 900, 0.3);
-      if (!c.bot) popup('Perro got you!', '#ffd23f');
+      if (c === player) popup('Perro got you!', '#ffd23f');
     }
   }
   if (k >= 1) { perro.on = false; perro.holder.visible = false; perro.next = ARENA.perroEvery[0] + Math.random() * (ARENA.perroEvery[1] - ARENA.perroEvery[0]); }
@@ -336,25 +349,28 @@ function updatePerro(dt) {
 // ------------------------------------------------------------------ giant snowball pickup
 const giantPick = new THREE.Mesh(new THREE.SphereGeometry(0.36, 16, 12), new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x9fd8ff, emissiveIntensity: 0.9 }));
 giantPick.visible = false; scene.add(giantPick);
-let giantT = ARENA.giantEvery * 0.6;
+const giant = { t: ARENA.giantEvery * 0.6, n: 0 };   // n counts how many have appeared (claims name it)
 function updateGiant(dt) {
-  if (!giantPick.visible) {
-    giantT -= dt;
-    if (giantT <= 0) {
-      for (let i = 0; i < 20; i++) {
-        giantPick.position.set((Math.random() - 0.5) * 2 * (ARENA.halfX - 1.5), 0.5, (Math.random() - 0.5) * 2 * (ARENA.halfZ - 1.5));
-        if (!inWall(giantPick.position, 0.6)) break;
+  if (!net.on || net.host) {
+    if (!giantPick.visible) {
+      giant.t -= dt;
+      if (giant.t <= 0) {
+        for (let i = 0; i < 20; i++) {
+          giantPick.position.set((Math.random() - 0.5) * 2 * (ARENA.halfX - 1.5), 0.5, (Math.random() - 0.5) * 2 * (ARENA.halfZ - 1.5));
+          if (!inWall(giantPick.position, 0.6)) break;
+        }
+        giant.n++; giantPick.visible = true;
       }
-      giantPick.visible = true;
-    }
-    return;
+    } else if (chars.some((c) => c.gotG === giant.n)) { giantPick.visible = false; giant.t = ARENA.giantEvery; }
   }
+  if (!giantPick.visible) return;
   giantPick.position.y = 0.5 + Math.sin(clock * 4) * 0.12; giantPick.rotation.y += dt * 2;
   for (const c of chars) {
-    if (c.frozen) continue;
+    if (!c.local || c.frozen || !inPlay(c) || c.gotG === giant.n) continue;
     if (Math.hypot(c.pos.x - giantPick.position.x, c.pos.z - giantPick.position.z) < 0.8) {
-      c.giant = true; giantPick.visible = false; giantT = ARENA.giantEvery;
-      if (!c.bot) { popup('Giant snowball!', '#9fd8ff'); chime(); }
+      c.giant = true; c.gotG = giant.n; giantPick.visible = false;
+      if (!net.on || net.host) giant.t = ARENA.giantEvery;
+      if (c === player) { popup('Giant snowball!', '#9fd8ff'); chime(); }
       break;
     }
   }
@@ -399,7 +415,7 @@ function startThrow(c, target, miss = 0) {
 }
 function release(c) {
   const { target, miss } = c.pending || {}; c.pending = null;
-  const from = handPos(c), giant = c.giant; c.giant = false;
+  const from = handPos(c), big = c.giant; c.giant = false;
   let v;
   if (target) {
     const dist = from.distanceTo(chest(target));
@@ -411,10 +427,15 @@ function release(c) {
   } else {
     v = V().set(Math.sin(c.yaw), 0, Math.cos(c.yaw)).multiplyScalar(ARENA.ballSpeed).setY(4);
   }
-  const m = new THREE.Mesh(ballGeo, ballMat); m.position.copy(from); if (giant) m.scale.setScalar(3); scene.add(m);
-  balls.push({ m, v, owner: c, t: 0, giant });
+  spawnBall(from, v, c, big);
+  c.tn++; c.last = { x: from.x, y: from.y, z: from.z, vx: v.x, vy: v.y, vz: v.z, g: big }; // sent to the other phones
+}
+function spawnBall(from, v, owner, big) {
+  const m = new THREE.Mesh(ballGeo, ballMat); m.position.copy(from); if (big) m.scale.setScalar(3); scene.add(m);
+  balls.push({ m, v: v.clone(), owner, t: 0, giant: big });
   noise(0.08, 2500, 0.06);
 }
+function clearBalls() { for (const b of balls) scene.remove(b.m); balls.length = 0; }
 function updateBalls(dt) {
   for (let i = balls.length - 1; i >= 0; i--) {
     const b = balls[i];
@@ -422,14 +443,15 @@ function updateBalls(dt) {
     const p = b.m.position, rad = b.giant ? 0.39 : 0.13;
     let hit = null;
     for (const c of chars) {
-      if (c === b.owner || c.frozen) continue;
+      if (c === b.owner || c.frozen || !inPlay(c)) continue;
       if (Math.hypot(p.x - c.pos.x, p.z - c.pos.z) < c.r + rad && p.y > 0.1 && p.y < c.h + 0.15) { hit = c; break; }
     }
     const wall = !hit && inWall(p);
     const out = p.y <= 0.05 || Math.abs(p.x) > ARENA.halfX + 0.8 || Math.abs(p.z) > ARENA.halfZ + 0.8 || b.t > 3;
     if (hit || out || wall) {
       splat(p.clone().setY(Math.max(0.08, p.y)), hit ? (b.giant ? 24 : 12) : 6);
-      if (hit) onHit(hit, b.owner, b.giant); else noise(0.1, 700, 0.05);
+      // a phone only decides about the people it moves; it learns about the others from them
+      if (hit && hit.local) onHit(hit, b.owner, b.giant); else if (!hit) noise(0.1, 700, 0.05);
       scene.remove(b.m); balls.splice(i, 1);
     }
   }
@@ -439,30 +461,30 @@ function updateBalls(dt) {
     if (f.t > 0.6 || f.m.position.y < 0) { scene.remove(f.m); f.m.material.dispose(); puffs.splice(i, 1); }
   }
 }
-function onHit(c, by, giant) {
+function onHit(c, by, big) {
   if (c.frozen || state !== 'play') return;               // already in ice, or after the buzzer
   const friendly = by && mode === 'teams' && by.team === c.team;
   if (friendly) { c.stun = 0.3; return; }               // teammates' snowballs just bounce off
   c.gotHit++; c.stun = ARENA.stun; if (by) by.hits++;
-  c.hp += giant ? ARENA.hitsToFreeze : 1;
+  c.hp += big ? ARENA.hitsToFreeze : 1;
   noise(0.18, 1400, 0.18);
   if (c.hp >= ARENA.hitsToFreeze) freeze(c, by);
   else {
-    if (by && !by.bot) popup('+1', '#ffd23f');
-    if (!c.bot) { flash(); popup('Ouch!', '#ff7b7b'); }
+    if (by === player) popup('+1', '#ffd23f');
+    if (c === player) { flash(); popup('Ouch!', '#ff7b7b'); }
   }
   hud();
 }
 function freeze(c, by) {
   c.frozen = true; c.frozenT = 0; c.thaw = 0; c.ice.visible = true; c.vel.set(0, 0, 0); c.throwT = -1; c.pending = null;
-  if (by) by.freezes++;
-  if (by && !by.bot) { popup('Frozen! \u2744\uFE0F', '#9fd8ff'); chime(); }
-  if (!c.bot) { flash(); popup(mode === 'teams' ? 'Frozen! Wait for your teammate' : 'Frozen!', '#9fd8ff'); }
+  if (by) c.f[by.slot] = (c.f[by.slot] || 0) + 1;      // who froze whom is kept by the one frozen
+  if (by === player) { popup('Frozen! \u2744\uFE0F', '#9fd8ff'); chime(); }
+  if (c === player) { flash(); popup(mode === 'teams' ? 'Frozen! Wait for your teammate' : 'Frozen!', '#9fd8ff'); }
 }
 function unfreeze(c) {
   c.frozen = false; c.hp = 0; c.thaw = 0; c.ice.visible = false; c.stun = 0.4;
   splat(chest(c), 16); noise(0.3, 3000, 0.08);
-  if (!c.bot) popup('Thawed!', '#8ff07a');
+  if (c === player) popup('Thawed!', '#8ff07a');
 }
 
 // ------------------------------------------------------------------ computer players
@@ -471,7 +493,7 @@ function updateBot(c, dt) {
   if (c.frozen) return;
   ai.think -= dt;
   // a teammate stuck in ice nearby comes first
-  const buddy = mode === 'teams' && chars.find((o) => o !== c && o.team === c.team && o.frozen);
+  const buddy = mode === 'teams' && chars.find((o) => o !== c && inPlay(o) && o.team === c.team && o.frozen);
   if (buddy) {
     const dx = buddy.pos.x - c.pos.x, dz = buddy.pos.z - c.pos.z, d = Math.hypot(dx, dz) || 1;
     move(c, d > 0.95 ? dx / d : 0, d > 0.95 ? dz / d : 0, dt);
@@ -481,8 +503,8 @@ function updateBot(c, dt) {
   const foes = enemies(c).filter((o) => !o.frozen);
   if (!foes.length) { move(c, 0, 0, dt); return; }
   if (!ai.target || ai.target.frozen || !foes.includes(ai.target) || ai.think <= 0) {
-    const human = foes.find((o) => !o.bot);
-    ai.target = human && Math.random() < 0.5 ? human : foes[Math.floor(Math.random() * foes.length)];
+    const humans = foes.filter((o) => !o.bot);
+    ai.target = humans.length && Math.random() < 0.5 ? humans[Math.floor(Math.random() * humans.length)] : foes[Math.floor(Math.random() * foes.length)];
     ai.strafe = Math.random() < 0.5 ? 1 : -1;
     ai.think = 1.2 + Math.random() * 1.8;
   }
@@ -520,36 +542,54 @@ function move(c, mx, mz, dt) {
   pushOutOfWalls(c);
   const s = Math.hypot(c.vel.x, c.vel.z);
   if (s > 0.6 && c.throwT < 0) c.yaw = turnTo(c.yaw, Math.atan2(c.vel.x, c.vel.z), dt * 12);
-  if (!c.frozen) play(c, s > 0.8 ? 'run' : 'idle', 0.15);
+  animSpeed(c, s);
+}
+function animSpeed(c, s) {
+  if (c.frozen || state === 'over') return;
+  play(c, s > 0.8 ? 'run' : 'idle', 0.15);
   if (c.acts.run?.userData) c.acts.run.timeScale = Math.max(0.6, s / ARENA.speed) * c.acts.run.userData.base;
+}
+// someone moved by another phone: glide towards where it says they are
+function follow(c, dt) {
+  if (!c.net.has) return;
+  const k = 1 - Math.exp(-dt * 12), ox = c.pos.x, oz = c.pos.z;
+  c.pos.x += (c.net.x - c.pos.x) * k; c.pos.z += (c.net.z - c.pos.z) * k;
+  c.vel.set((c.pos.x - ox) / Math.max(dt, 1e-3), 0, (c.pos.z - oz) / Math.max(dt, 1e-3));
+  c.yaw = turnTo(c.yaw, c.net.yaw, dt * 12);
+  animSpeed(c, Math.hypot(c.vel.x, c.vel.z));
 }
 function separate() {
   for (let i = 0; i < chars.length; i++) for (let j = i + 1; j < chars.length; j++) {
-    const a = chars[i], b = chars[j], dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d = Math.hypot(dx, dz), min = a.r + b.r;
+    const a = chars[i], b = chars[j];
+    if (!inPlay(a) || !inPlay(b)) continue;
+    const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d = Math.hypot(dx, dz), min = a.r + b.r;
     if (d > 0 && d < min) {
-      const k = (min - d) / 2 / d, ka = a.frozen ? 0 : b.frozen ? 2 : 1, kb = b.frozen ? 0 : a.frozen ? 2 : 1;
+      // only the people this phone moves get pushed
+      const ka = !a.local || a.frozen ? 0 : (!b.local || b.frozen ? 2 : 1), kb = !b.local || b.frozen ? 0 : (!a.local || a.frozen ? 2 : 1);
+      const k = (min - d) / 2 / d;
       a.pos.x -= dx * k * ka; a.pos.z -= dz * k * ka; b.pos.x += dx * k * kb; b.pos.z += dz * k * kb;
     }
   }
 }
 function updateFrozen(c, dt) {
-  if (!c.frozen) return;
+  if (!c.frozen || !c.local) return;
   c.frozenT += dt;
   if (mode === 'ffa') { if (c.frozenT >= ARENA.autoThaw) unfreeze(c); return; }
-  const helper = chars.find((o) => o !== c && o.team === c.team && !o.frozen && Math.hypot(o.pos.x - c.pos.x, o.pos.z - c.pos.z) < 1.25);
+  const helper = chars.find((o) => o !== c && inPlay(o) && o.team === c.team && !o.frozen && Math.hypot(o.pos.x - c.pos.x, o.pos.z - c.pos.z) < 1.25);
   c.thaw = helper ? c.thaw + dt : Math.max(0, c.thaw - dt * 0.5);
-  c.ice.material = iceMat; c.ice.scale.y = 1 - 0.5 * Math.min(1, c.thaw / ARENA.thawTime);
+  c.ice.scale.y = 1 - 0.5 * Math.min(1, c.thaw / ARENA.thawTime);
   if (c.thaw >= ARENA.thawTime) { c.ice.scale.y = 1; unfreeze(c); }
 }
 function updateChar(c, dt) {
   c.cool -= dt; c.stun -= dt;
   if (c.throwT >= 0) {
     c.throwT += dt;
-    if (c.pending && c.throwT >= 0.2) release(c);
+    if (c.pending && c.throwT >= 0.2) { if (c.local) release(c); else c.pending = null; }
     if (c.throwT > 0.45) c.throwT = -1;
   }
+  c.holder.visible = inPlay(c);
   c.holder.rotation.y = c.yaw;
-  c.mixer.update(c.frozen ? 0 : dt);
+  c.mixer?.update(c.frozen ? 0 : dt);
   // the throwing arm, over the animation
   const P = c.throwP;
   if (P && c.throwT >= 0) {
@@ -596,102 +636,273 @@ function readKeys() {
 // ------------------------------------------------------------------ HUD
 const $ = (id) => document.getElementById(id);
 const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
-const teamScore = (t) => chars.filter((c) => c.team === t).reduce((a, c) => a + c.freezes, 0);
+const teamScore = (t) => chars.filter((c) => c.team === t).reduce((a, c) => a + freezesOf(c), 0);
 function hud() {
   const p = player; if (!p) return;
   $('score').innerHTML = mode === 'teams'
     ? `<span style="color:${TEAM_CSS[0]}">\u25CF ${teamScore(0)}</span> &ndash; <span style="color:${TEAM_CSS[1]}">${teamScore(1)} \u25CF</span>`
-    : `\u2744\uFE0F ${p.freezes}`;
+    : `\u2744\uFE0F ${freezesOf(p)}`;
   $('ouch').textContent = p.frozen ? '\u{1F9CA} frozen' : `\u2764\uFE0F ${ARENA.hitsToFreeze - p.hp}`;
   $('timer').textContent = fmt(Math.max(0, timeLeft));
   $('timer').classList.toggle('low', timeLeft <= 15);
-  $('board').innerHTML = [...chars].sort((a, b) => b.freezes - a.freezes)
-    .map((c) => `<div${c === p ? ' class="me"' : ''}><span style="color:${mode === 'teams' ? TEAM_CSS[c.team] : 'inherit'}">${c.frozen ? '\u{1F9CA} ' : ''}${c.name}</span><b>${c.freezes}</b></div>`).join('');
+  $('board').innerHTML = chars.filter(inPlay).sort((a, b) => freezesOf(b) - freezesOf(a))
+    .map((c) => `<div${c === p ? ' class="me"' : ''}><span style="color:${mode === 'teams' ? TEAM_CSS[c.team] : 'inherit'}">${c.frozen ? '\u{1F9CA} ' : ''}${esc(c.name)}</span><b>${freezesOf(c)}</b></div>`).join('');
   $('giant').classList.toggle('hidden', !p.giant);
 }
+const esc = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 function popup(text, color) {
   const el = document.createElement('div'); el.className = 'pop'; el.textContent = text; el.style.color = color;
   document.body.appendChild(el); setTimeout(() => el.remove(), 900);
 }
 function flash() { const f = $('flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); }
 
-// ------------------------------------------------------------------ game flow
-let state = 'loading', player = null, mode = 'teams', timeLeft = ARENA.round, clock = 0;
-const others = Object.keys(FAMILY).filter((id) => id !== myId).sort(() => Math.random() - 0.5).slice(0, ARENA.bots);
-// teams: you and the next one in blue at the front, the other two in red by the house
-const SPOTS = [[-1.5, 5.5], [1.5, 5.5], [-1.5, -5.6], [1.5, -5.6]];
-function setup() {
-  chars.forEach((c, i) => {
-    c.team = mode === 'teams' ? (i < 2 ? 0 : 1) : i;
-    const s = mode === 'teams' ? SPOTS[i] : [[0, 5.5], [-8, 0], [8, 0], [0, -5.6]][i];
-    c.pos.set(s[0], 0, s[1]); c.vel.set(0, 0, 0);
+// ------------------------------------------------------------------ setting up a round
+let state = 'loading', player = null, mode = 'teams', timeLeft = ARENA.round, clock = 0, winners = [];
+// starting places: blue team at the front of the yard, red by the house; or a ring for everyone-for-themselves
+function placeAll() {
+  const live = chars.filter(inPlay);
+  const byTeam = [live.filter((c) => c.team === 0), live.filter((c) => c.team === 1)];
+  live.forEach((c, i) => {
+    if (mode === 'teams') {
+      const mates = byTeam[c.team], k = mates.indexOf(c), n = mates.length;
+      c.pos.set((k - (n - 1) / 2) * 2.6, 0, c.team === 0 ? 5.5 : -5.6);
+    } else {
+      const a = Math.PI / 2 + (i / live.length) * Math.PI * 2;
+      c.pos.set(Math.cos(a) * 7, 0, Math.sin(a) * 5.5);
+    }
     c.yaw = Math.atan2(-c.pos.x * 0.2, -c.pos.z);
-    c.hp = 0; c.frozen = false; c.ice.visible = false; c.freezes = c.hits = c.gotHit = 0; c.giant = false; c.stun = 0; c.throwT = -1;
+    c.net.x = c.pos.x; c.net.z = c.pos.z; c.net.yaw = c.yaw;
+  });
+}
+function resetChars() {
+  chars.forEach((c, i) => {
+    c.slot = i;
+    c.team = mode === 'teams' ? (net.on ? i % 2 : (i < 2 ? 0 : 1)) : i;
+    c.hp = 0; c.frozen = false; c.ice.visible = false; c.f = {}; c.hits = c.gotHit = 0; c.giant = false; c.gotG = 0;
+    c.stun = 0; c.throwT = -1; c.pending = null; c.tn = 0; c.last = null; c.gone = false;
+    c.net.tn = -1; c.net.has = false; c.net.seen = 0;
     const col = mode === 'teams' ? TEAM_COLOR[c.team] : (c === player ? 0xffd23f : 0xffffff);
     c.ring.material.color.setHex(col);
     if (c.tag) c.holder.remove(c.tag);
     c.tag = nameTag(c === player ? `${c.name} (you)` : c.name, mode === 'teams' ? TEAM_CSS[c.team] : (c === player ? '#ffd23f' : '#ffffff'));
     c.holder.add(c.tag);
+    if (c.acts.cheer) c.acts.cheer.setLoop(THREE.LoopRepeat, Infinity);
     play(c, 'idle', 0);
   });
-  for (const b of balls) scene.remove(b.m); balls.length = 0;
-  giantPick.visible = false; giantT = ARENA.giantEvery * 0.6;
-  perro.next = 12 + Math.random() * 6; perro.on = false; if (perro.holder) perro.holder.visible = false;
-  timeLeft = globalThis.__arenaRound || ARENA.round;
+  placeAll();
+  clearBalls();
+  giantPick.visible = false; giant.t = ARENA.giantEvery * 0.6; giant.n = 0;
+  perro.next = 12 + Math.random() * 6; perro.on = false; perro.at = 0; if (perro.holder) perro.holder.visible = false;
+  winners = [];
   hud();
 }
-Promise.all([loadChar(myId, { bot: false }), ...others.map((id) => loadChar(id, { bot: true }))]).then((list) => {
-  chars.length = 0; chars.push(...list);           // keep the order: you first
-  player = list[0];
-  $('who').textContent = `You're ${player.name}${player.name !== FAMILY[myId].name ? ` (${FAMILY[myId].name})` : ''}. Playing with ${list.slice(1).map((c) => c.name).join(', ')}.`;
-  document.querySelectorAll('[data-mode]').forEach((b) => { b.disabled = false; });
-  $('start').textContent = 'Start';
-  state = 'ready'; setup();
-}).catch((e) => { $('who').textContent = 'Could not load the family. Check the internet and try again.'; console.error(e); });
+
+// ------------------------------------------------------------------ solo: you and 3 computer players
+const others = Object.keys(FAMILY).filter((id) => id !== myId).sort(() => Math.random() - 0.5).slice(0, ARENA.bots);
+function setupSolo() {
+  chars = [makeChar(myId, { name: me?.name || FAMILY[myId].name, bot: false, local: true }), ...others.map((id) => makeChar(id, { name: FAMILY[id].name, bot: true, local: true }))];
+  player = chars[0];
+  Promise.all(chars.map((c) => c.ready)).then(() => {
+    $('who').textContent = `You're ${player.name}${player.name !== FAMILY[myId].name ? ` (${FAMILY[myId].name})` : ''}. Playing with ${chars.slice(1).map((c) => c.name).join(', ')}.`;
+    document.querySelectorAll('[data-mode]').forEach((b) => { b.disabled = false; });
+    state = 'ready'; resetChars();
+  }).catch((e) => { $('who').textContent = 'Could not load the family. Check the internet and try again.'; console.error(e); });
+}
 function begin(m) {
   if (state !== 'ready' && state !== 'over') return;
-  mode = m; setup();
+  mode = m; resetChars();
   $('intro').classList.add('hidden'); $('result').classList.add('hidden'); $('hud').classList.remove('hidden');
   throwBtn.classList.remove('hidden');
-  if (!begin.hinted) { begin.hinted = true; $('hint').classList.remove('hidden'); setTimeout(() => $('hint').classList.add('hidden'), 6000); }
+  hintOnce();
   popup(mode === 'teams' ? `You're on the ${TEAM_NAME[player.team]} team!` : 'Everyone for themselves!', mode === 'teams' ? TEAM_CSS[player.team] : '#ffd23f');
+  timeLeft = globalThis.__arenaRound || ARENA.round;
   state = 'play';
 }
-document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { audio(); begin(b.dataset.mode); }));
-$('start').addEventListener('click', () => { audio(); begin(mode); });
-$('again').addEventListener('click', () => begin(mode));
-$('switch').addEventListener('click', () => begin(mode === 'teams' ? 'ffa' : 'teams'));
-const home = () => { location.href = new URL('./', location.href).href; };
-$('back').addEventListener('click', home); $('home').addEventListener('click', home);
+function hintOnce() { if (hintOnce.done) return; hintOnce.done = true; $('hint').classList.remove('hidden'); setTimeout(() => $('hint').classList.add('hidden'), 6000); }
 
-let winners = [];
+// ------------------------------------------------------------------ Play Together: a room of phones
+// The round is started from the room (by any phone or the TV): meta.state 'countdown' with no
+// race `mode` is a Snowball Arena round; meta.items says teams (true) or everyone for themselves.
+// Each phone sends its own person ~8 times a second to live/<uid>; the host phone (the first
+// player in the room by id) also sends the computer players, Perro and the giant snowball.
+const roomCode = (new URLSearchParams(location.search).get('room') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+const net = { on: !!roomCode, party: null, raceNo: 0, startAt: 0, endsAt: 0, host: false, hostUid: null, sentAt: 0, sending: false, lastRoom: null };
+const serverNow = () => (net.party ? net.party.serverNow() : Date.now());
+const SEND_EVERY = 0.12;
+const FAM_ORDER = Object.keys(FAMILY).sort();   // the TV names computer players by their place in this list
+const r2 = (v) => Math.round(v * 100) / 100;
+function fields(c, p) {
+  const o = { [p + 'x']: r2(c.pos.x), [p + 'z']: r2(c.pos.z), [p + 'y']: r2(c.yaw), [p + 'h']: c.hp, [p + 'fr']: c.frozen, [p + 'tn']: c.tn, [p + 'gp']: c.gotG, [p + 'gi']: c.giant };
+  if (c.last) Object.assign(o, { [p + 'tx']: r2(c.last.x), [p + 'ty']: r2(c.last.y), [p + 'tz']: r2(c.last.z), [p + 'vx']: r2(c.last.vx), [p + 'vy']: r2(c.last.vy), [p + 'vz']: r2(c.last.vz), [p + 'tg']: !!c.last.g });
+  for (const [k, n] of Object.entries(c.f)) o[`${p}f${k}`] = n;
+  return o;
+}
+function send(now) {
+  if (!net.party?.code || net.sending || now - net.sentAt < SEND_EVERY || state === 'loading') return;
+  net.sentAt = now; net.sending = true;
+  const body = { r: net.raceNo, t: { '.sv': 'timestamp' }, ...fields(player, '') };
+  if (net.host) {
+    for (const c of chars) if (c.bot) Object.assign(body, fields(c, `b${c.slot}_`), { [`b${c.slot}_id`]: FAM_ORDER.indexOf(c.id) });
+    if (perro.at) Object.assign(body, { pa: perro.at, pfx: r2(perro.from.x), pfz: r2(perro.from.z), ptx: r2(perro.to.x), ptz: r2(perro.to.z) });
+    Object.assign(body, { gn: giant.n, gon: giantPick.visible, gx: r2(giantPick.position.x), gz: r2(giantPick.position.z) });
+  }
+  DB.put(`rooms/${net.party.code}/live/${net.party.uid}`, body).catch(() => {}).finally(() => { net.sending = false; });
+}
+function apply(c, l, p) {
+  if (!l || c.local) return;
+  if (l[p + 'x'] === undefined) return;
+  c.net.x = l[p + 'x']; c.net.z = l[p + 'z']; c.net.yaw = l[p + 'y'] || 0;
+  if (!c.net.has) { c.pos.x = c.net.x; c.pos.z = c.net.z; c.yaw = c.net.yaw; c.net.has = true; }
+  c.hp = l[p + 'h'] || 0; c.giant = !!l[p + 'gi']; c.gotG = l[p + 'gp'] || 0;
+  const fr = !!l[p + 'fr'];
+  if (fr !== c.frozen) { c.frozen = fr; c.ice.visible = fr; c.ice.scale.y = 1; if (!fr) splat(chest(c), 12); }
+  // freezes: did this one just get frozen by me?
+  const mine = l[`${p}f${player.slot}`] || 0;
+  if (mine > (c.f[player.slot] || 0)) { popup('Frozen! \u2744\uFE0F', '#9fd8ff'); chime(); }
+  const f = {}; for (const k of Object.keys(l)) { const m = k.startsWith(p + 'f') && /^\d+$/.test(k.slice(p.length + 1)); if (m) f[+k.slice(p.length + 1)] = l[k]; }
+  c.f = f;
+  // a new throw
+  const tn = l[p + 'tn'] || 0;
+  if (c.net.tn >= 0 && tn > c.net.tn && l[p + 'tx'] !== undefined) {
+    spawnBall(V().set(l[p + 'tx'], l[p + 'ty'], l[p + 'tz']), V().set(l[p + 'vx'], l[p + 'vy'], l[p + 'vz']), c, !!l[p + 'tg']);
+    c.throwT = 0; c.pending = { remote: true };
+  }
+  c.net.tn = tn; c.net.seen = serverNow();
+}
+function onNetRoom(room) {
+  net.lastRoom = room;
+  const meta = room?.meta; if (!meta) return;
+  const arena = !meta.mode && (meta.state === 'countdown' || meta.state === 'done');
+  // a new round
+  if (arena && meta.state === 'countdown' && meta.raceNo !== net.raceNo && serverNow() < meta.startAt + (meta.secs || 180) * 1000 - 3000) { setupNet(room); return; }
+  // someone pressed stop
+  if (net.raceNo && meta.raceNo === net.raceNo && meta.state === 'lobby' && state !== 'over' && state !== 'stopped') { stopped(); return; }
+  if (net.raceNo !== meta.raceNo) return;
+  const live = room.live || {};
+  for (const c of chars) {
+    if (c.local) continue;
+    if (c.uid) apply(c, live[c.uid]?.r === net.raceNo ? live[c.uid] : null, '');
+    else if (c.bot) apply(c, live[net.hostUid]?.r === net.raceNo ? live[net.hostUid] : null, `b${c.slot}_`);
+  }
+  const h = live[net.hostUid];
+  if (!net.host && h?.r === net.raceNo) {
+    if (h.pa && h.pa !== perro.at) perroGo(V().set(h.pfx, 0, h.pfz), V().set(h.ptx, 0, h.ptz), h.pa);
+    if (h.gn !== undefined) {
+      if (h.gn !== giant.n) { giant.n = h.gn; giantPick.visible = !!h.gon; giantPick.position.set(h.gx, 0.5, h.gz); }
+      else if (!h.gon || chars.some((c) => c.gotG === giant.n)) giantPick.visible = false;
+    }
+  }
+}
+function setupNet(room) {
+  const meta = room.meta;
+  for (const c of chars) dropChar(c);
+  const uids = Object.keys(room.players || {}).sort();
+  if (!uids.includes(net.party.uid)) uids.push(net.party.uid);
+  net.raceNo = meta.raceNo; net.startAt = meta.startAt; net.endsAt = meta.startAt + (meta.secs || ARENA.round) * 1000;
+  net.hostUid = uids[0]; net.host = net.hostUid === net.party.uid;
+  mode = meta.items === false ? 'ffa' : 'teams';
+  const humans = uids.map((uid) => {
+    const p = room.players?.[uid] || {}, mine = uid === net.party.uid;
+    const id = FAMILY[mine ? myId : p.runner] ? (mine ? myId : p.runner) : 'L';
+    return makeChar(id, { name: mine ? (me?.name || FAMILY[id].name) : (p.name || FAMILY[id].name), bot: false, local: mine, uid });
+  });
+  // computer players fill in up to 4 (or an even number for teams); every phone picks the same ones
+  const n = humans.length, total = Math.max(4, n + (mode === 'teams' && n % 2 ? 1 : 0));
+  let s = (meta.seed || 1) >>> 0; const rnd = () => (s = (s * 1103515245 + 12345) >>> 0) / 4294967296;
+  const taken = new Set(humans.map((c) => c.id));
+  const pool = Object.keys(FAMILY).filter((id) => !taken.has(id)).sort();
+  const bots = [];
+  for (let i = n; i < total && pool.length; i++) { const id = pool.splice(Math.floor(rnd() * pool.length), 1)[0]; bots.push(makeChar(id, { name: FAMILY[id].name, bot: true, local: net.host })); }
+  chars = [...humans, ...bots];
+  player = humans.find((c) => c.local);
+  resetChars();
+  $('intro').classList.add('hidden'); $('result').classList.add('hidden'); $('hud').classList.remove('hidden');
+  $('stop').classList.remove('hidden'); throwBtn.classList.remove('hidden');
+  timeLeft = (net.endsAt - serverNow()) / 1000;
+  state = 'count';
+  popup(mode === 'teams' ? `You're on the ${TEAM_NAME[player.team]} team!` : 'Everyone for themselves!', mode === 'teams' ? TEAM_CSS[player.team] : '#ffd23f');
+}
+function stopped() {
+  state = 'stopped'; clearBalls();
+  $('hud').classList.add('hidden'); throwBtn.classList.add('hidden'); $('count').classList.add('hidden');
+  showRoomCard('The round was stopped', 'Start a new one from the room when everyone is in.');
+}
+function showRoomCard(title, line) {
+  $('res-title').textContent = title; $('res-line').textContent = line; $('res-board').innerHTML = '';
+  $('again').classList.add('hidden'); $('switch').classList.add('hidden');
+  $('home').textContent = '\u2190 Back to the room';
+  $('result').classList.remove('hidden');
+}
+async function joinNet() {
+  const [{ PartyClient }, Players] = await Promise.all([import('./party.js'), import('./players.js')]);
+  const p = Players.current() || { name: me?.name || 'Player', pid: 'player' };
+  net.party = new PartyClient({ onRoom: onNetRoom, onStatus: (st) => { $('net').textContent = st === 'live' ? '' : st === 'offline' ? 'Not connected' : 'Reconnecting…'; } });
+  $('who').textContent = `Joining room ${roomCode}…`;
+  try {
+    await net.party.join(roomCode, { name: p.name, pid: p.pid, runner: myId });
+    $('who').textContent = `Room ${roomCode}: waiting for the round to start…`;
+    state = 'waiting';
+    setTimeout(() => {
+      if (state !== 'waiting') return;
+      $('who').textContent = `Room ${roomCode}: this round already started or ended.`;
+      $('start').textContent = '\u2190 Back to the room'; $('start').classList.remove('hidden'); $('start').onclick = toRoom;
+    }, 5000);
+  } catch (e) { $('who').textContent = e.message || 'Could not join the room.'; }
+}
+function toRoom() {
+  try { sessionStorage.setItem('holidayRushArenaSeen', String(net.raceNo || 0)); } catch { /* private mode */ }
+  location.href = new URL(`./?room=${roomCode}`, location.href).href;
+}
+
+// ------------------------------------------------------------------ buttons
+document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { audio(); begin(b.dataset.mode); }));
+$('again').addEventListener('click', () => {
+  if (net.on) net.party?.startArena(mode === 'teams').catch(() => popup('Could not start. Check the internet', '#ff7b7b'));
+  else begin(mode);
+});
+$('switch').addEventListener('click', () => {
+  const m = mode === 'teams' ? 'ffa' : 'teams';
+  if (net.on) net.party?.startArena(m === 'teams').catch(() => {}); else begin(m);
+});
+const home = () => { if (net.on) toRoom(); else location.href = new URL('./', location.href).href; };
+$('back').addEventListener('click', home); $('home').addEventListener('click', home);
+$('stop').addEventListener('click', async (e) => {
+  e.stopPropagation();
+  if (!confirm('Stop this round for everyone and go back to the room?')) return;
+  try { await net.party.stopRace(); } catch { popup('Could not stop. Check the internet', '#ff7b7b'); }
+});
+
 function endRound() {
-  state = 'over'; throwBtn.classList.add('hidden'); $('hint').classList.add('hidden');
-  for (const b of balls) { splat(b.m.position.clone(), 6); scene.remove(b.m); } balls.length = 0; // the buzzer: no more hits
-  for (const c of chars) if (c.frozen) unfreeze(c);
+  state = 'over'; throwBtn.classList.add('hidden'); $('hint').classList.add('hidden'); $('count').classList.add('hidden');
+  for (const b of balls) splat(b.m.position.clone(), 6);
+  clearBalls();                                           // the buzzer: no more hits
+  for (const c of chars) if (c.frozen) { c.frozen = false; c.ice.visible = false; c.hp = 0; }
   hud();
+  const live = chars.filter(inPlay);
   let title, line;
   if (mode === 'teams') {
     const a = teamScore(0), b = teamScore(1);
     const win = a === b ? -1 : a > b ? 0 : 1;
-    winners = win < 0 ? chars : chars.filter((c) => c.team === win);
-    title = win < 0 ? "It's a tie!" : `${TEAM_NAME[win]} team wins!`;
+    winners = win < 0 ? live : live.filter((c) => c.team === win);
+    title = win < 0 ? "It's a tie!" : `${TEAM_NAME[win]} team wins!${player.team === win ? ' \u{1F389}' : ''}`;
     line = `<span style="color:${TEAM_CSS[0]}">Blue ${a}</span> &ndash; <span style="color:${TEAM_CSS[1]}">${b} Red</span>`;
-    if (win >= 0) title += player.team === win ? ' \u{1F389}' : '';
   } else {
-    const top = Math.max(...chars.map((c) => c.freezes));
-    winners = chars.filter((c) => c.freezes === top);
+    const top = Math.max(...live.map(freezesOf));
+    winners = live.filter((c) => freezesOf(c) === top);
     title = winners.length > 1 ? "It's a tie!" : winners[0] === player ? 'You win! \u{1F389}' : `${winners[0].name} wins!`;
     line = `${top} freeze${top === 1 ? '' : 's'}`;
   }
-  for (const c of chars) { c.vel.set(0, 0, 0); play(c, winners.includes(c) ? 'cheer' : 'idle', 0.3); }
-  for (const c of winners) if (c.acts.cheer) { c.acts.cheer.setLoop(THREE.LoopRepeat, Infinity); c.yaw = 0; }
+  for (const c of chars) { c.vel.set(0, 0, 0); play(c, winners.includes(c) ? 'cheer' : 'idle', 0.3); if (winners.includes(c)) c.yaw = 0; }
   $('res-title').textContent = title; $('res-line').innerHTML = line;
-  $('res-board').innerHTML = [...chars].sort((a, b) => b.freezes - a.freezes).map((c) =>
-    `<div${c === player ? ' class="me"' : ''}><span style="color:${mode === 'teams' ? TEAM_CSS[c.team] : 'inherit'}">${c.name}</span><span>\u2744\uFE0F ${c.freezes} &nbsp; \u{1F3AF} ${c.hits}</span></div>`).join('');
+  $('res-board').innerHTML = [...live].sort((a, b) => freezesOf(b) - freezesOf(a)).map((c) =>
+    `<div${c === player ? ' class="me"' : ''}><span style="color:${mode === 'teams' ? TEAM_CSS[c.team] : 'inherit'}">${esc(c.name)}</span><span>\u2744\uFE0F ${freezesOf(c)}${c.local ? ` &nbsp; \u{1F3AF} ${c.hits}` : ''}</span></div>`).join('');
   $('switch').textContent = mode === 'teams' ? 'Try everyone for themselves' : 'Try teams';
+  $('again').classList.remove('hidden'); $('switch').classList.remove('hidden');
+  $('home').textContent = net.on ? '\u2190 Back to the room' : '\u2190 Back to Holiday Rush';
+  $('stop').classList.add('hidden');
   setTimeout(() => { if (state === 'over') $('result').classList.remove('hidden'); }, 1800);
   chime(); setTimeout(() => chime(false), 180);
+  if (net.on && net.host) setTimeout(() => net.party?.markDone(), 2500);
 }
 
 // camera: high behind the player, always looking towards the house; at the end, onto the winners
@@ -719,6 +930,17 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000) * (globalThis.__arenaSpeed || 1); last = now;
   clock += dt;
   updateSnow(dt);
+  if (net.on && (state === 'count' || state === 'play')) {
+    const sn = serverNow();
+    timeLeft = (net.endsAt - sn) / 1000;
+    if (state === 'count') {
+      const left = Math.ceil((net.startAt - sn) / 1000);
+      $('count').classList.toggle('hidden', left <= 0); $('count').textContent = left > 0 ? String(left) : '';
+      if (left <= 0) { state = 'play'; popup('GO!', '#8ff07a'); hintOnce(); }
+    }
+    // people whose phone stopped sending are taken out of the yard
+    for (const c of chars) if (!c.local && (c.uid || c.bot) && sn > net.startAt + 5000) c.gone = sn - (c.net.seen || 0) > 6000;
+  }
   if (state === 'play' && player) {
     const k = readKeys();
     let mx = input.x + k.x, mz = input.z + k.z; const l = Math.hypot(mx, mz); if (l > 1) { mx /= l; mz /= l; }
@@ -728,34 +950,43 @@ function frame(now) {
       startThrow(player, pickTarget(player, dir.normalize()), 0);
       input.throw = false;
     }
-    for (const c of chars) { if (c.bot) updateBot(c, dt); updateFrozen(c, dt); }
+    for (const c of chars) { if (c.local && c.bot) updateBot(c, dt); else if (!c.local) follow(c, dt); updateFrozen(c, dt); }
     separate();
     updateBalls(dt); updatePerro(dt); updateGiant(dt);
-    timeLeft -= dt; hudT -= dt;
+    if (!net.on) timeLeft -= dt;
+    hudT -= dt;
     if (hudT <= 0) { hudT = 0.25; hud(); }
     if (timeLeft <= 0) endRound();
   } else {
+    if (state === 'count') { for (const c of chars) if (!c.local) follow(c, dt); hudT -= dt; if (hudT <= 0) { hudT = 0.25; hud(); } }
     updateBalls(dt);   // only splat puffs are left once a round is over
     if (perro.on) updatePerro(dt);
   }
+  if (net.on && (state === 'count' || state === 'play')) send(now / 1000);
   for (const c of chars) updateChar(c, dt);
   updateCamera(dt);
   renderer.render(scene, camera);
 }
 requestAnimationFrame(frame);
 
+if (net.on) {
+  $('intro').querySelector('.modes').classList.add('hidden');
+  joinNet();
+} else setupSolo();
+
 // test hooks
 globalThis.__arena = {
   get state() { return state; }, get mode() { return mode; }, get timeLeft() { return timeLeft; },
-  get chars() { return chars.map((c) => ({ id: c.id, bot: c.bot, team: c.team, x: +c.pos.x.toFixed(2), z: +c.pos.z.toFixed(2), hits: c.hits, gotHit: c.gotHit, freezes: c.freezes, frozen: c.frozen, hp: c.hp, h: c.h })); },
+  get chars() { return chars.map((c) => ({ id: c.id, name: c.name, bot: c.bot, local: c.local, gone: c.gone, team: c.team, x: +c.pos.x.toFixed(2), z: +c.pos.z.toFixed(2), hits: c.hits, gotHit: c.gotHit, freezes: freezesOf(c), frozen: c.frozen, hp: c.hp, h: c.h })); },
   get balls() { return balls.length; },
   get perro() { return { on: perro.on, loaded: !!perro.holder }; },
   get winners() { return winners.map((c) => c.id); },
+  get net() { return { on: net.on, host: net.host, raceNo: net.raceNo, code: net.party?.code || null }; },
   throwNow() { input.throw = true; },
   hold(x, z) { input.x = x; input.z = z; },
   hit(i, by) { onHit(chars[i], by == null ? null : chars[by]); },
   teleport(i, x, z) { chars[i].pos.set(x, 0, z); },
   perroNow() { perro.next = 0; },
-  endNow() { timeLeft = 0; },
+  endNow() { if (net.on) net.endsAt = serverNow(); else timeLeft = 0; },
   camera, scene, TEST,
 };
