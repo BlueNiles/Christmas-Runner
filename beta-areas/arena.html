@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <base href="../" />
+  <meta name="robots" content="noindex" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#9cc6ec" />
+  <title>Snowball Arena · Holiday Rush</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #9cc6ec; }
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #fff; user-select: none; -webkit-user-select: none; touch-action: none; -webkit-touch-callout: none; }
+    #arena { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    .hidden { display: none !important; }
+    .btn { pointer-events: auto; border: 0; border-radius: 999px; padding: 14px 30px; font: 900 20px system-ui, sans-serif; color: #1a2a12; background: linear-gradient(180deg, #8ff07a, #3fc45a); box-shadow: 0 4px 0 #23843a; cursor: pointer; }
+    .btn:disabled { opacity: .6; }
+    .btn.ghost { background: #ffffff26; color: #fff; box-shadow: none; font-size: 16px; padding: 10px 20px; }
+    #intro { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; background: linear-gradient(180deg, #1b1640e0, #1b1640a8); z-index: 5; }
+    #intro h1 { font-size: 44px; font-weight: 900; line-height: 1; color: #fff; text-shadow: 0 4px 0 #3a7bd5; letter-spacing: 1px; }
+    #intro p { max-width: 420px; font-size: 17px; line-height: 1.4; opacity: .95; }
+    #intro .how { font-size: 15px; opacity: .8; }
+    #hud { position: fixed; top: max(10px, env(safe-area-inset-top)); left: 10px; right: 10px; display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; z-index: 2; }
+    .pill { background: rgba(10, 20, 40, .55); border-radius: 999px; padding: 7px 14px; font-weight: 800; font-size: 19px; text-shadow: 0 2px 0 rgba(0,0,0,.35); }
+    #hud .left { display: flex; gap: 8px; align-items: center; }
+    #board { background: rgba(10, 20, 40, .45); border-radius: 14px; padding: 6px 10px; font-size: 14px; min-width: 120px; }
+    #board div { display: flex; justify-content: space-between; gap: 12px; }
+    #board div.me { color: #ffd23f; font-weight: 800; }
+    #hud #back { pointer-events: auto; }
+    #stick { position: fixed; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; background: #ffffff22; border: 2px solid #ffffff55; display: none; z-index: 3; pointer-events: none; }
+    #stick.on { display: block; }
+    #knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; border-radius: 50%; background: #ffffffcc; transform: translate(-50%, -50%); }
+    #throw { position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); width: 96px; height: 96px; border-radius: 50%; border: 0; font-size: 40px; background: radial-gradient(circle at 35% 30%, #ffffff, #cfe3ff); box-shadow: 0 5px 0 #7ea4d8; z-index: 3; touch-action: none; }
+    #hint { position: fixed; left: 0; right: 0; bottom: max(26px, env(safe-area-inset-bottom)); text-align: center; font-size: 14px; opacity: .8; pointer-events: none; z-index: 2; }
+    .pop { position: fixed; left: 50%; top: 38%; transform: translateX(-50%); font-weight: 900; font-size: 34px; text-shadow: 0 3px 0 rgba(0,0,0,.4); pointer-events: none; z-index: 4; animation: pop .8s ease-out forwards; }
+    @keyframes pop { from { opacity: 1; transform: translate(-50%, 0) scale(1.2); } to { opacity: 0; transform: translate(-50%, -50px) scale(1); } }
+    #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 4; }
+    #flash.go { animation: fl .35s ease-out; }
+    @keyframes fl { from { opacity: .55; } to { opacity: 0; } }
+  </style>
+  <script>
+    (function () {
+      var v = new URL('../vendor/three/', location.href).href;
+      var s = document.createElement('script'); s.type = 'importmap';
+      s.textContent = JSON.stringify({ imports: { 'three': v + 'three.module.js', 'three/addons/': v + 'addons/' } });
+      document.currentScript.after(s);
+    })();
+  </script>
+</head>
+<body>
+  <canvas id="arena"></canvas>
+  <div id="intro">
+    <h1>SNOWBALL<br />ARENA</h1>
+    <p id="who">Getting the family ready…</p>
+    <p class="how">Move: drag your left thumb (or arrow keys).<br />Throw: tap the snowball button or the right side (or Space). It aims at whoever is in front of you.</p>
+    <button class="btn" id="start" disabled>Loading…</button>
+    <button class="btn ghost" id="back-intro" type="button" onclick="location.href = new window.URL('./', location.href).href">&#8592; Back to Holiday Rush</button>
+  </div>
+  <div id="hud" class="hidden">
+    <div class="left"><button class="btn ghost" id="back" type="button">&#8592;</button><div class="pill" id="score">&#10052;&#65039; 0</div><div class="pill" id="ouch">&#129301; 0</div></div>
+    <div id="board"></div>
+  </div>
+  <div id="stick"><div id="knob"></div></div>
+  <button id="throw" class="hidden" type="button" aria-label="Throw">&#9898;</button>
+  <div id="hint" class="hidden">drag here to move &nbsp;·&nbsp; tap to throw &#8594;</div>
+  <div id="flash"></div>
+  <script type="module">import(new URL('src/arena.js', location.href).href);</script>
+</body>
+</html>
