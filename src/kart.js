@@ -80,7 +80,7 @@ renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(IS_NEON ? 0x0c0820 : 0x1c2a52);
-scene.fog = IS_NEON ? new THREE.Fog(0x0c0820, 90, 360) : new THREE.Fog(0x1c2a52, 60, 210);
+scene.fog = IS_NEON ? new THREE.Fog(0x0c0820, 45, 300) : new THREE.Fog(0x1c2a52, 60, 210);
 const camera = new THREE.PerspectiveCamera(68, 1, 0.1, IS_NEON ? 700 : 400);
 scene.add(new THREE.HemisphereLight(0xc8d8ff, 0x4a5470, 1.55));
 const moon = new THREE.DirectionalLight(0xdfe8ff, 1.1); moon.position.set(-40, 80, 30); scene.add(moon);
@@ -194,6 +194,66 @@ if (IS_NEON) {
     const h = TP[i].y - 0.5 - groundY; if (h < 3) continue;
     const c = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.9, h, 8), pillar); c.position.set(TP[i].x, groundY + h / 2, TP[i].z); scene.add(c);
   }
+  // dark shoulder, then glowing barrier walls on both sides (sharp detail right next to the road,
+  // in front of the softer Meshy city)
+  const shoulder = new THREE.MeshLambertMaterial({ color: 0x100e18 });
+  ribbon(HW + 0.5, HW + 1.3, 0.13, shoulder); ribbon(-HW - 1.3, -HW - 0.5, 0.13, shoulder);
+  const wc = document.createElement('canvas'); wc.width = 256; wc.height = 64; const wg = wc.getContext('2d');
+  wg.fillStyle = '#17142a'; wg.fillRect(0, 0, 256, 64);
+  wg.fillStyle = '#231e3c'; for (let x = 0; x < 256; x += 64) wg.fillRect(x + 2, 14, 60, 36);
+  wg.fillStyle = '#ffffff'; wg.fillRect(0, 0, 256, 5);
+  wg.fillStyle = '#ffffff'; for (let x = 0; x < 256; x += 32) { wg.beginPath(); wg.moveTo(x + 8, 24); wg.lineTo(x + 20, 32); wg.lineTo(x + 8, 40); wg.lineTo(x + 12, 32); wg.fill(); }
+  wg.fillStyle = '#ffffff'; wg.fillRect(0, 59, 256, 5);
+  const wallTex = new THREE.CanvasTexture(wc); wallTex.wrapS = THREE.RepeatWrapping; wallTex.colorSpace = THREE.SRGBColorSpace; wallTex.anisotropy = 8;
+  for (const side of [1, -1]) {
+    const pos = [], uv = [], idx = [], o = side * (HW + 1.3); let u = 0;
+    for (let i = 0; i <= N; i++) {
+      const k = i % N, p = TP[k], n = TN[k];
+      if (i) u += TP[k].distanceTo(TP[(k - 1 + N) % N]) / 8;
+      pos.push(p.x + n.x * o, p.y + 0.13, p.z + n.z * o, p.x + n.x * o, p.y + 1.15, p.z + n.z * o);
+      uv.push(u, 0, u, 1);
+      if (i < N) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    }
+    const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); gg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); gg.setIndex(idx);
+    const tint = side > 0 ? 0xe04dff : 0x4de8ff;
+    scene.add(new THREE.Mesh(gg, new THREE.MeshBasicMaterial({ map: wallTex, color: tint, side: THREE.DoubleSide })));
+  }
+  // neon lamp posts every 24 m, alternating sides and colours
+  const postMat = new THREE.MeshLambertMaterial({ color: 0x2b2740 });
+  const lampA = new THREE.MeshBasicMaterial({ color: 0xff6af0 }), lampB = new THREE.MeshBasicMaterial({ color: 0x6af2ff });
+  const postGeo = new THREE.CylinderGeometry(0.12, 0.16, 5.2, 6), armGeo = new THREE.BoxGeometry(0.12, 0.12, 2.0), headGeo = new THREE.BoxGeometry(0.5, 0.18, 1.3);
+  const STEP = Math.max(1, Math.round(24 / (LEN / N)));
+  for (let i = 0, n = 0; i < N; i += STEP, n++) {
+    const side = n % 2 ? 1 : -1, p = TP[i].clone().addScaledVector(TN[i], side * (HW + 1.9)), rot = Math.atan2(-TN[i].z, TN[i].x);
+    const lamp = new THREE.Group();
+    const post = new THREE.Mesh(postGeo, postMat); post.position.y = 2.6; lamp.add(post);
+    const arm = new THREE.Mesh(armGeo, postMat); arm.position.set(0, 5.1, 0); arm.rotation.y = Math.PI / 2; arm.position.x = -side * 0.9; lamp.add(arm);
+    const head = new THREE.Mesh(headGeo, side > 0 ? lampA : lampB); head.position.set(-side * 1.8, 5.0, 0); head.rotation.y = Math.PI / 2; lamp.add(head);
+    lamp.position.copy(p); lamp.rotation.y = rot; scene.add(lamp);
+  }
+  // glowing hoops over the road every ~150 m, and floating signs
+  const hoopA = new THREE.MeshBasicMaterial({ color: 0xe04dff }), hoopB = new THREE.MeshBasicMaterial({ color: 0x4de8ff });
+  const hoopGeo = new THREE.TorusGeometry(HW + 2.2, 0.28, 8, 40, Math.PI);
+  const HSTEP = Math.round(150 / (LEN / N));
+  for (let i = HSTEP, n = 0; i < N - HSTEP / 2; i += HSTEP, n++) {
+    const h = new THREE.Mesh(hoopGeo, n % 2 ? hoopA : hoopB); h.position.copy(TP[i]); h.position.y += 0.1;
+    h.rotation.y = Math.atan2(-TN[i].z, TN[i].x); scene.add(h);
+  }
+  const words = ['TURBO', 'NEON ORBIT', 'GO GO GO', 'BOOST', 'HOLIDAY KART', 'FASTER!', 'ZOOM'];
+  for (let i = Math.round(HSTEP / 2), n = 0; i < N; i += HSTEP, n++) {
+    const c2 = document.createElement('canvas'); c2.width = 512; c2.height = 128; const g2 = c2.getContext('2d');
+    g2.fillStyle = 'rgba(10,8,24,0.85)'; g2.fillRect(0, 0, 512, 128);
+    const col = n % 2 ? '#ff6af0' : '#6af2ff';
+    g2.strokeStyle = col; g2.lineWidth = 8; g2.strokeRect(6, 6, 500, 116);
+    g2.fillStyle = col; g2.font = '900 64px system-ui, sans-serif'; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText(words[n % words.length], 256, 68);
+    const t2 = new THREE.CanvasTexture(c2); t2.colorSpace = THREE.SRGBColorSpace; t2.anisotropy = 8;
+    const side = n % 2 ? 1 : -1;
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(9, 2.25), new THREE.MeshBasicMaterial({ map: t2, side: THREE.DoubleSide }));
+    sign.position.copy(TP[i]).addScaledVector(TN[i], side * (HW + 6)); sign.position.y += 6.5;
+    sign.rotation.y = Math.atan2(TP[(i + 1) % N].x - TP[i].x, TP[(i + 1) % N].z - TP[i].z) + Math.PI + side * 0.35;
+    scene.add(sign);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 5.4, 6), postMat); pole.position.copy(sign.position); pole.position.y -= 3.8; scene.add(pole);
+  }
   // start line and a glowing gate
   const chk = document.createElement('canvas'); chk.width = 128; chk.height = 16; const cg = chk.getContext('2d');
   for (let x = 0; x < 16; x++) for (let y = 0; y < 2; y++) { cg.fillStyle = (x + y) % 2 ? '#111' : '#fff'; cg.fillRect(x * 8, y * 8, 8, 8); }
@@ -207,7 +267,7 @@ if (IS_NEON) {
   // the Meshy city and track underneath (loads in the background)
   new GLTFLoader().load(NEON.model, (gl) => {
     const root = gl.scene;
-    root.traverse((o) => { if (!o.isMesh) return; const map = o.material.map || null; if (map) { map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; } o.material = new THREE.MeshLambertMaterial({ map, emissive: map ? 0xffffff : 0, emissiveMap: map, emissiveIntensity: 0.55, side: THREE.DoubleSide }); });
+    root.traverse((o) => { if (!o.isMesh) return; const map = o.material.map || null; if (map) { map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; } o.material = new THREE.MeshLambertMaterial({ map, emissive: map ? 0xffffff : 0, emissiveMap: map, emissiveIntensity: 0.45, side: THREE.DoubleSide }); });
     root.scale.setScalar(NEON.scale); scene.add(root); neonCity = root;
   }, undefined, (e) => console.warn('neon track model', e));
 }
