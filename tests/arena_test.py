@@ -31,10 +31,10 @@ with sync_playwright() as p:
         check(f'{tag}: throwing makes a snowball', thrown)
         # three hits freeze
         foe = 2 if mode == 'teams' else 1
-        r = pg.evaluate(f"(() => {{ const f0 = __arena.chars[0].freezes; for (let i = 0; i < 4; i++) __arena.hit({foe}, 0); return [__arena.chars[{foe}], __arena.chars[0].freezes - f0]; }})()")
+        r = pg.evaluate(f"(() => {{ const f0 = __arena.chars[0].freezes; for (let i = 0; i < 7; i++) __arena.hit({foe}, 0); return [__arena.chars[{foe}], __arena.chars[0].freezes - f0]; }})()")
         check(f'{tag}: hits freeze someone and score exactly one freeze', r[0]['frozen'] and r[1] == 1, r)
         if mode == 'teams':
-            pg.evaluate("__arena.hit(1, 2); __arena.hit(1, 2); __arena.hit(1, 2)")
+            pg.evaluate("for (let i = 0; i < 6; i++) __arena.hit(1, 2)")
             check('your teammate can be frozen', pg.evaluate("__arena.chars[1].frozen"))
             hp = pg.evaluate("(() => { const a = __arena.chars[0].hp; __arena.hit(0, 1); return [a, __arena.chars[0].hp]; })()")
             check("teammates' snowballs don't hurt", hp[0] == hp[1], hp)

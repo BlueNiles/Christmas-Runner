@@ -31,7 +31,7 @@ export const ARENA = {
   aimCone: Math.cos(THREE.MathUtils.degToRad(70)), aimRange: 18,
   stun: 0.55,                  // a hit slows you down this long
   bots: 3,
-  hitsToFreeze: 3,             // hits before you're frozen in a block of ice
+  hitsToFreeze: 6,             // hits before you're frozen in a block of ice
   thawTime: 1.4,               // seconds a teammate has to stand next to you to thaw you
   autoThaw: 6,                 // everyone-for-themselves: the ice melts by itself after this long
   round: 180,                  // seconds in a round
