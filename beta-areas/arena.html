@@ -37,6 +37,18 @@
     #hint { position: fixed; left: 0; right: 0; bottom: max(26px, env(safe-area-inset-bottom)); text-align: center; font-size: 14px; opacity: .8; pointer-events: none; z-index: 2; }
     .pop { position: fixed; left: 50%; top: 38%; transform: translateX(-50%); font-weight: 900; font-size: 34px; text-shadow: 0 3px 0 rgba(0,0,0,.4); pointer-events: none; z-index: 4; animation: pop .8s ease-out forwards; }
     @keyframes pop { from { opacity: 1; transform: translate(-50%, 0) scale(1.2); } to { opacity: 0; transform: translate(-50%, -50px) scale(1); } }
+    .modes { display: flex; flex-direction: column; gap: 10px; align-items: center; }
+    .btn.alt { background: linear-gradient(180deg, #ffe58a, #ffc31f); box-shadow: 0 4px 0 #b88700; color: #3a2a00; font-size: 17px; padding: 11px 24px; }
+    #timer { position: absolute; left: 50%; transform: translateX(-50%); top: 0; font-size: 22px; }
+    #timer.low { color: #ff8a8a; }
+    #hud .left { flex-wrap: wrap; max-width: 46%; }
+    #giant { position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: calc(max(22px, env(safe-area-inset-bottom)) + 110px); background: #1b1640cc; border-radius: 999px; padding: 6px 12px; font-weight: 800; font-size: 14px; z-index: 3; pointer-events: none; }
+    #result { position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(92vw, 420px); background: #1b1640e6; border-radius: 22px; padding: 18px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; z-index: 5; }
+    #result h2 { font-size: 30px; font-weight: 900; }
+    #result p { font-size: 20px; font-weight: 800; }
+    #res-board { width: 100%; font-size: 16px; }
+    #res-board div { display: flex; justify-content: space-between; padding: 3px 6px; }
+    #res-board div.me { color: #ffd23f; font-weight: 800; }
     #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 4; }
     #flash.go { animation: fl .35s ease-out; }
     @keyframes fl { from { opacity: .55; } to { opacity: 0; } }
@@ -55,13 +67,27 @@
   <div id="intro">
     <h1>SNOWBALL<br />ARENA</h1>
     <p id="who">Getting the family ready…</p>
-    <p class="how">Move: drag your left thumb (or arrow keys).<br />Throw: tap the snowball button or the right side (or Space). It aims at whoever is in front of you.</p>
-    <button class="btn" id="start" disabled>Loading…</button>
+    <p class="how">Move: drag your left thumb (or arrow keys). Throw: tap the snowball button or the right side (or Space); it aims for you.<br />3 hits and you're frozen in ice. On a team, stand next to a frozen teammate to thaw them. Watch out for Perro! Most freezes in 3 minutes wins.</p>
+    <div class="modes">
+      <button class="btn" data-mode="teams" disabled>&#128309; Teams: 2 vs 2 &#128308;</button>
+      <button class="btn alt" data-mode="ffa" disabled>Everyone for themselves</button>
+    </div>
+    <button class="hidden" id="start">Loading…</button>
     <button class="btn ghost" id="back-intro" type="button" onclick="location.href = new window.URL('./', location.href).href">&#8592; Back to Holiday Rush</button>
   </div>
   <div id="hud" class="hidden">
-    <div class="left"><button class="btn ghost" id="back" type="button">&#8592;</button><div class="pill" id="score">&#10052;&#65039; 0</div><div class="pill" id="ouch">&#129301; 0</div></div>
+    <div class="left"><button class="btn ghost" id="back" type="button">&#8592;</button><div class="pill" id="score">0</div><div class="pill" id="ouch">&#10084;&#65039; 3</div></div>
+    <div class="pill" id="timer">3:00</div>
     <div id="board"></div>
+  </div>
+  <div id="giant" class="hidden">&#9898; Giant snowball ready!</div>
+  <div id="result" class="hidden">
+    <h2 id="res-title"></h2>
+    <p id="res-line"></p>
+    <div id="res-board"></div>
+    <button class="btn" id="again" type="button">Play again</button>
+    <button class="btn alt" id="switch" type="button"></button>
+    <button class="btn ghost" id="home" type="button">&#8592; Back to Holiday Rush</button>
   </div>
   <div id="stick"><div id="knob"></div></div>
   <button id="throw" class="hidden" type="button" aria-label="Throw">&#9898;</button>
