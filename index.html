@@ -244,6 +244,7 @@
     .who-guest input { flex: 1; min-width: 0; border-radius: 14px; border: 2px solid #ffffff40; background: #00000055; color: #fff; padding: 12px 14px; font: 700 17px system-ui, sans-serif; }
     .btn.small { padding: 10px 16px; font-size: 16px; animation: none; }
     .who-why { color: #ffb4a8; font: 700 14px system-ui, sans-serif; min-height: 1em; margin: 0; text-align: center; }
+    .arena-btn { background: linear-gradient(180deg, #7cc8ff, #3a8fd8) !important; color: #fff !important; }
     .party-btn { background: linear-gradient(180deg, #ff5fa2, #d43a7f) !important; color: #fff !important; }
     #party { justify-content: flex-start; overflow-y: auto; padding-top: calc(max(10px, env(safe-area-inset-top)) + 54px); z-index: 4;
       background: radial-gradient(120% 60% at 50% 0%, #7a2a5a 0%, transparent 60%), linear-gradient(180deg, #2a1240, #0d0a1f); }
@@ -316,6 +317,7 @@
       <button class="missions-btn" id="scores-btn"><b>&#127942;</b> &nbsp;High Scores</button>
       <button class="missions-btn" id="outfits-btn"><b>&#127913;</b> &nbsp;Outfits</button>
       <button class="missions-btn party-btn" id="party-btn"><b>&#127881;</b> &nbsp;Play Together</button>
+      <button class="missions-btn arena-btn" id="arena-btn" type="button" onclick="event.stopPropagation(); location.href = new window.URL('arena.html', location.href).href"><b>&#10052;&#65039;</b> &nbsp;Snowball Arena</button>
     </div>
     <p class="subtitle intro">Run through the holidays: Halloween, Day of the Dead, Thanksgiving, the Powwow, Christmas, New Year's and Easter. Dodge trains, jump barriers, slide under signs and collect candy.</p>
     <div class="choose">Choose your runner</div>
