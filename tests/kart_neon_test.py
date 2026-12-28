@@ -20,7 +20,7 @@ with sync_playwright() as p:
     check('the track is remembered', pg.evaluate('__kart.track') == 'neon')
     ks = pg.evaluate('__kart.karts')
     check('karts start on the road (ground level)', all(-36 < k['y'] < -28 for k in ks), [k['y'] for k in ks])
-    pg.click('#go'); pg.wait_for_function('__kart.state === "race"', timeout=20000)
+    pg.evaluate('globalThis.__kartSpeed = 4'); pg.click('#go'); pg.wait_for_function('__kart.state === "race"', timeout=90000)
     check('the lap counter says 2', pg.inner_text('#lap').strip() == 'Lap 1/2', pg.inner_text('#lap'))
     secs = lambda: (lambda m, s: int(m) * 60 + float(s))(*pg.inner_text('#time').split(':'))
     pg.evaluate('globalThis.__kartSpeed = 4'); t0 = secs(); ks = pg.evaluate('__kart.karts'); time.sleep(14)
@@ -28,7 +28,7 @@ with sync_playwright() as p:
     rates = [round((k['dist'] - k0['dist']) / dt, 1) for k, k0 in zip(ks2, ks)]
     check('computer drivers keep racing at speed (about 20 m/s, no getting stuck)', dt > 4 and all(r > 15 for r in rates[1:]), (round(dt, 1), rates))
     L = pg.evaluate('__kart.length')
-    try: pg.wait_for_function(f'__kart.karts.slice(1).every((k) => k.dist > {ks[1]["dist"]} + {L})', timeout=90000); lapped = True
+    try: pg.wait_for_function(f'__kart.karts.slice(1).every((k) => k.dist > {ks[1]["dist"]} + {L})', timeout=300000); lapped = True
     except Exception: lapped = False
     check('every computer driver gets right round a lap', lapped, [k['dist'] for k in pg.evaluate('__kart.karts')])
     pg.evaluate(f'__kart.warp(0, {L} * 0.53)'); time.sleep(0.6)

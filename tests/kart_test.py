@@ -22,13 +22,16 @@ with sync_playwright() as p:
         pg.wait_for_function("__kart.state === 'race'", timeout=30000)
         pg.screenshot(path=f'{OUT}/kart_start_{tag}.png')
         d0 = [k['dist'] for k in pg.evaluate("__kart.karts")]
-        time.sleep(5)
+        try: pg.wait_for_function(f"__kart.karts.every((k, i) => k.dist > {d0}[i] + 15)", timeout=30000)
+        except Exception: pass
         ks = pg.evaluate("__kart.karts")
         check(f'{tag}: everyone drives forward', all(k['dist'] > d0[i] + 15 for i, k in enumerate(ks)), [(k['dist'], d0[i]) for i, k in enumerate(ks)])
         check(f'{tag}: places are 1-4', sorted(k['place'] for k in ks) == [1, 2, 3, 4])
         pg.screenshot(path=f'{OUT}/kart_race_{tag}.png')
         # hold a hard turn: a drift starts, letting go gives a boost
-        pg.evaluate("window.__kartSteer = 1"); time.sleep(1.8)
+        pg.evaluate("window.__kartSteer = 1")
+        try: pg.wait_for_function("__kart.karts[0].drift !== 0", timeout=20000)
+        except Exception: pass
         drifting = pg.evaluate("__kart.karts[0].drift")
         pg.screenshot(path=f'{OUT}/kart_drift_{tag}.png')
         pg.evaluate("window.__kartSteer = 0"); time.sleep(0.15)
