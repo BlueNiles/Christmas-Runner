@@ -1,7 +1,7 @@
 # Kart models
 
 All eight karts are community models from Meshy (meshy.ai), shared under **CC0** (public domain).
-Each was shrunk to about 3,000 triangles and its paint baked to a 512px texture
+Each was shrunk to about 18,000 triangles (k07 and k26 kept as they were) and its paint baked to a 2048px texture
 (tools/train_lowpoly.mjs + tools/train_bake.py). On k04, k06 and k17 the brand logos that the
 uploaders had put on them were painted over with our own numbers and stripes (tools/kart_repaint.py).
 

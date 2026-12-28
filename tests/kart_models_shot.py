@@ -12,7 +12,7 @@ with sync_playwright() as p:
         pg.wait_for_function('window.__kart && __kart.state === "ready"', timeout=120000)
         ks = pg.evaluate('__kart.karts'); assert ks[0]['model'] == i and all(k['body'] for k in ks), ks
         pg.evaluate("document.getElementById('intro').style.display='none'")
-        for n, off in (('side', [2.7, 0.8, 0.0]), ('back', [1.2, 1.6, -2.6])):
+        for n, off in (('side', [2.4, 0.9, 0.6]), ('back', [-1.9, 1.2, -1.9])):
             pg.evaluate(f'globalThis.__kartCamFix = {{ i: 0, off: {off} }}'); pg.wait_for_timeout(500)
             pg.screenshot(path=f'{OUT}/k{i}_{n}.png')
     print('errors', errs)

@@ -25,7 +25,7 @@ def font(sz):
     return ImageFont.load_default()
 
 def design(color, stripe, num, w, h):
-    S = 256; W, H = S, max(16, int(S * h / w))
+    S = 768; W, H = S, max(16, int(S * h / w))
     d = Image.new('RGB', (W, H), color); g = ImageDraw.Draw(d)
     g.rectangle([0, int(H*.18), W, int(H*.26)], fill=stripe)
     g.rectangle([0, int(H*.74), W, int(H*.82)], fill=stripe)
