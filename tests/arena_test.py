@@ -31,9 +31,8 @@ with sync_playwright() as p:
         check(f'{tag}: throwing makes a snowball', thrown)
         # three hits freeze
         foe = 2 if mode == 'teams' else 1
-        for _ in range(3): pg.evaluate(f"__arena.hit({foe}, 0)")
-        c = pg.evaluate(f"__arena.chars[{foe}]")
-        check(f'{tag}: 3 hits freeze someone and score a freeze', c['frozen'] and pg.evaluate("__arena.chars[0].freezes") == 1, c)
+        r = pg.evaluate(f"(() => {{ const f0 = __arena.chars[0].freezes; for (let i = 0; i < 4; i++) __arena.hit({foe}, 0); return [__arena.chars[{foe}], __arena.chars[0].freezes - f0]; }})()")
+        check(f'{tag}: hits freeze someone and score exactly one freeze', r[0]['frozen'] and r[1] == 1, r)
         if mode == 'teams':
             pg.evaluate("__arena.hit(1, 2); __arena.hit(1, 2); __arena.hit(1, 2)")
             check('your teammate can be frozen', pg.evaluate("__arena.chars[1].frozen"))

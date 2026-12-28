@@ -440,6 +440,7 @@ function updateBalls(dt) {
   }
 }
 function onHit(c, by, giant) {
+  if (c.frozen || state !== 'play') return;               // already in ice, or after the buzzer
   const friendly = by && mode === 'teams' && by.team === c.team;
   if (friendly) { c.stun = 0.3; return; }               // teammates' snowballs just bounce off
   c.gotHit++; c.stun = ARENA.stun; if (by) by.hits++;
