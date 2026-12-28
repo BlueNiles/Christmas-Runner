@@ -35,6 +35,39 @@ export const KART = {
   aiSkill: [0.9, 0.97],
 };
 const KART_COLORS = [0xe8322c, 0x2f7de8, 0x2bb24c, 0xf2b01e, 0x9b4de0, 0xff7ab8];
+// Karts from the Meshy community (all CC0). Logos on 4, 6 and 17 were painted over with our own
+// numbers (tools/kart_repaint.py). seat = [x, y] in the model's own units: where the driver sits
+// (x along the kart, front is -x) and the cockpit floor height.
+const KART_MODELS = [
+  { file: 'k02', name: 'Orange Blaze', css: '#ff8a1e', seat: [0.2, -0.12] },
+  { file: 'k04', name: 'Red Rocket 4', css: '#e8322c', seat: [0.1, -0.2] },
+  { file: 'k06', name: 'Blue Wave 6', css: '#2f7de8', seat: [0.2, -0.12] },
+  { file: 'k07', name: 'Pumpkin Monster', css: '#9b4de0', seat: [0.2, -0.2] },
+  { file: 'k14', name: 'Dune Buggy', css: '#ff3b30', seat: [0.1, -0.25] },
+  { file: 'k17', name: 'Pink Star 17', css: '#ff7ab8', seat: [0.15, -0.18] },
+  { file: 'k20', name: 'Silver Arrow', css: '#c8ccd4', seat: [0.15, -0.12] },
+  { file: 'k26', name: 'Red Thunder', css: '#b0182a', seat: [0.25, -0.15] },
+];
+const KART_LEN = 2.5;   // every kart is scaled to this length (metres)
+const kartModelCache = new Map();
+function loadKartModel(i) {
+  const m = KART_MODELS[i];
+  if (!kartModelCache.has(i)) kartModelCache.set(i, new GLTFLoader().loadAsync(new URL(`../assets/karts/${m.file}.glb`, import.meta.url).href).then((g) => {
+    const root = g.scene;
+    root.traverse((o) => {
+      if (!o.isMesh) return;
+      const map = o.material.map || null;
+      if (map) { map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; }
+      o.material = new THREE.MeshLambertMaterial({ map, emissive: map ? 0xffffff : 0, emissiveMap: map, emissiveIntensity: 0.22, side: THREE.DoubleSide });
+    });
+    const b = new THREE.Box3().setFromObject(root), len = b.max.x - b.min.x, s = KART_LEN / len;
+    // front of the model is -x; the game drives along +z
+    const wrap = new THREE.Group(); wrap.add(root);
+    root.rotation.y = Math.PI / 2; root.scale.setScalar(s); root.position.y = -b.min.y * s;
+    return { wrap, seatZ: -m.seat[0] * s, floor: (m.seat[1] - b.min.y) * s };
+  }));
+  return kartModelCache.get(i);
+}
 
 // ------------------------------------------------------------------ renderer, scene
 const canvas = document.getElementById('kart');
@@ -266,9 +299,10 @@ function buildKart(color) {
   const sparkMat = new THREE.MeshBasicMaterial({ color: 0x66c8ff, transparent: true, opacity: 0.95 });
   const sparks = [];
   for (const s of [-1, 1]) { const sp = new THREE.Mesh(new THREE.IcosahedronGeometry(0.16, 0), sparkMat); sp.position.set(s * 0.85, 0.12, -0.9); sp.visible = false; k.add(sp); sparks.push(sp); }
+  const parts = [...k.children];   // the code-built body, hidden when a Meshy kart arrives
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 2.6), new THREE.MeshBasicMaterial({ color: 0x202838, transparent: true, opacity: 0.35, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.03; k.add(shadow);
-  return { group: k, wheel, wheels, flames, flameMat, sparks, sparkMat };
+  return { group: k, wheel, wheels, flames, flameMat, sparks, sparkMat, parts };
 }
 // sitting at the wheel: thighs forward, shins down to the pedals, hands on the wheel
 const SIT_POSE = {
@@ -284,17 +318,18 @@ const SIT_POSE = {
 const gltfCache = new Map();
 const loadGLTF = (url) => { if (!gltfCache.has(url)) gltfCache.set(url, new GLTFLoader().loadAsync(url)); return gltfCache.get(url); };
 const karts = [];
-function makeKart(id, { name, bot, color }) {
+function makeKart(id, { name, bot, color, model }) {
   const kb = buildKart(color);
   scene.add(kb.group);
   const k = {
-    id, name, bot, ...kb, pos: kb.group.position, heading: 0, speed: 0, steer: 0, lean: 0,
+    id, name, bot, ...kb, model, body: null, seat: { z: -0.42, floor: 0.42 }, pos: kb.group.position, heading: 0, speed: 0, steer: 0, lean: 0,
     idx: 0, lap: 0, passedHalf: false, dist: 0, finished: false, time: 0, place: 0,
     drift: 0, driftT: 0, hard: 0, boost: 0, offroad: false, mixer: null, driver: null, ready: null,
     ai: { skill: KART.aiSkill[0] + Math.random() * (KART.aiSkill[1] - KART.aiSkill[0]), lane: (Math.random() - 0.5) * 5, laneT: 0 },
   };
   const h = HEIGHT[id] || 1.72;
-  k.ready = loadGLTF(FAMILY[id].url).then((g) => {
+  const bodyReady = model == null ? Promise.resolve() : setKartBody(k, model).catch((e) => console.warn('kart model', e));
+  k.ready = Promise.all([loadGLTF(FAMILY[id].url), bodyReady]).then(([g]) => {
     const model = cloneSkinned(g.scene);
     model.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
     const holder = new THREE.Group(); holder.add(model);
@@ -309,12 +344,28 @@ function makeKart(id, { name, bot, color }) {
     }
     model.updateWorldMatrix(true, true);
     const sb = skinnedBounds(model);
-    holder.position.set(0, 0.42 - sb.min.y, -0.42);
+    k.driverLow = sb.min.y;
+    holder.position.set(0, k.seat.floor - sb.min.y, k.seat.z);
     kb.group.add(holder); k.driver = holder;
     return k;
   });
   karts.push(k);
   return k;
+}
+// put Meshy kart number i under kart k (or back to the code-built one with i = null)
+async function setKartBody(k, i) {
+  k.model = i;
+  if (k.body) { k.group.remove(k.body); k.body = null; }
+  if (i == null) { k.parts.forEach((p) => { p.visible = true; }); k.seat = { z: -0.42, floor: 0.42 }; }
+  else {
+    const m = await loadKartModel(i);
+    if (k.model !== i) return;   // changed again while loading
+    k.body = m.wrap.clone(true); k.group.add(k.body);
+    k.parts.forEach((p) => { p.visible = false; });
+    k.seat = { z: m.seatZ, floor: m.floor };
+  }
+  if (k.driver) k.driver.position.set(0, k.seat.floor - k.driverLow, k.seat.z);
+  k.css = KART_MODELS[i]?.css || k.css;
 }
 
 // ------------------------------------------------------------------ driving
@@ -484,12 +535,31 @@ function grid() {
   results = []; raceTime = 0; places();
 }
 const rivals = Object.keys(FAMILY).filter((id) => id !== myId).sort(() => Math.random() - 0.5).slice(0, 3);
-player = makeKart(myId, { name: me?.name || FAMILY[myId].name, bot: false, color: KART_COLORS[0] });
-rivals.forEach((id, i) => makeKart(id, { name: FAMILY[id].name, bot: true, color: KART_COLORS[i + 1] }));
-karts.forEach((k, i) => { k.css = '#' + KART_COLORS[i].toString(16).padStart(6, '0'); });
+let myKart = +ls('holidayKartPick', '0'); if (!(myKart >= 0 && myKart < KART_MODELS.length)) myKart = 0;
+const others = () => KART_MODELS.map((_, i) => i).filter((i) => i !== myKart).sort(() => Math.random() - 0.5);
+const rivalKarts = others();
+player = makeKart(myId, { name: me?.name || FAMILY[myId].name, bot: false, color: KART_COLORS[0], model: myKart });
+rivals.forEach((id, i) => makeKart(id, { name: FAMILY[id].name, bot: true, color: KART_COLORS[i + 1], model: rivalKarts[i] }));
+karts.forEach((k) => { k.css = KART_MODELS[k.model].css; });
 grid();
+const whoText = () => `You're ${player.name}${player.name !== FAMILY[myId].name ? ` (${FAMILY[myId].name})` : ''} in the ${KART_MODELS[myKart].name}, racing ${rivals.map((id) => FAMILY[id].name).join(', ')}.`;
+// kart picker: tap one to drive it; the computer drivers take other karts
+function drawPicker() {
+  $('pick').innerHTML = KART_MODELS.map((m, i) => `<button type="button" data-k="${i}" class="${i === myKart ? 'on' : ''}"><span style="background:${m.css}"></span>${esc(m.name)}</button>`).join('');
+}
+drawPicker();
+$('pick').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-k]'); if (!b || state !== 'ready') return;
+  const i = +b.dataset.k; if (i === myKart) return;
+  // a computer driver in that kart swaps with you
+  const taker = karts.find((k) => k !== player && k.model === i);
+  if (taker) { setKartBody(taker, myKart); taker.css = KART_MODELS[myKart].css; }
+  myKart = i; try { localStorage.setItem('holidayKartPick', String(i)); } catch (err) { /* private mode */ }
+  setKartBody(player, i); player.css = KART_MODELS[i].css;
+  drawPicker(); $('who').textContent = whoText();
+});
 Promise.all(karts.map((k) => k.ready)).then(() => {
-  $('who').textContent = `You're ${player.name}${player.name !== FAMILY[myId].name ? ` (${FAMILY[myId].name})` : ''} in the red kart, racing ${rivals.map((id) => FAMILY[id].name).join(', ')}.`;
+  $('who').textContent = whoText();
   $('go').disabled = false; $('go').textContent = 'Start the race';
   state = 'ready';
 }).catch((e) => { $('who').textContent = 'Could not load the family. Check the internet and try again.'; console.error(e); });
@@ -519,6 +589,8 @@ $('back').addEventListener('click', home); $('home').addEventListener('click', h
 const camPos = V(), camLook = V();
 let camInit = false;
 function updateCamera(dt) {
+  const fix = globalThis.__kartCamFix;   // tests: look at a kart from a set spot
+  if (fix) { const k = karts[fix.i], [r, u, f] = fix.off, h = k.heading; camera.position.copy(k.pos).add(V().set(r * Math.cos(h) + f * Math.sin(h), u, -r * Math.sin(h) + f * Math.cos(h))); camera.lookAt(k.pos.x, k.pos.y + 0.6, k.pos.z); return; }
   const k = player, f = V().set(Math.sin(k.heading), 0, Math.cos(k.heading));
   const portrait = camera.aspect < 0.8;
   const back = portrait ? 7.5 : 6.2, up = portrait ? 3.6 : 2.9;
@@ -566,7 +638,7 @@ requestAnimationFrame(frame);
 // test hooks
 globalThis.__kart = {
   get state() { return state; },
-  get karts() { return karts.map((k) => ({ id: k.id, name: k.name, bot: k.bot, lap: k.lap, dist: +k.dist.toFixed(1), speed: +k.speed.toFixed(1), place: k.place, finished: k.finished, drift: k.drift, boost: +k.boost.toFixed(2), x: +k.pos.x.toFixed(1), z: +k.pos.z.toFixed(1), driver: !!k.driver })); },
+  get karts() { return karts.map((k) => ({ id: k.id, name: k.name, bot: k.bot, lap: k.lap, dist: +k.dist.toFixed(1), speed: +k.speed.toFixed(1), place: k.place, finished: k.finished, drift: k.drift, boost: +k.boost.toFixed(2), x: +k.pos.x.toFixed(1), z: +k.pos.z.toFixed(1), driver: !!k.driver, model: k.model, body: !!k.body })); },
   get length() { return LEN; },
   get drawCalls() { let n = 0; scene.traverse((o) => { if (o.isMesh && o.visible) n++; }); return { before: drawCallsBefore, now: n }; },
   start, camera,
