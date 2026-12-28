@@ -7,6 +7,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { skinnedBounds, samplePose, clipFromPoses } from './character.js';
 import { YARD_GROUPS } from './finale.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { NEON } from './kart_tracks.js';
 
 // ------------------------------------------------------------------ the family
 const PM = globalThis.__runnerPrivateModels || {};
@@ -23,8 +24,11 @@ const ls = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { retu
 const me = (() => { try { return JSON.parse(ls('holidayRushPlayer', 'null')); } catch { return null; } })();
 const myId = FAMILY[ls('holidayRushCharacter', 'L')] ? ls('holidayRushCharacter', 'L') : 'L';
 
+// which track: ?track=neon or the last one picked
+const TRACK = (() => { const q = new URLSearchParams(location.search).get('track') || ls('holidayKartTrack', 'town'); return q === 'neon' ? 'neon' : 'town'; })();
+const IS_NEON = TRACK === 'neon';
 export const KART = {
-  laps: 3,
+  laps: IS_NEON ? 2 : 3,
   top: 23,              // top speed, m/s
   accel: 1.25,          // how quickly speed approaches the target (per second)
   turn: 1.45,           // turning rate at full lock (rad/s)
@@ -52,7 +56,7 @@ const KART_LEN = 2.5;   // every kart is scaled to this length (metres)
 const kartModelCache = new Map();
 function loadKartModel(i) {
   const m = KART_MODELS[i];
-  if (!kartModelCache.has(i)) kartModelCache.set(i, new GLTFLoader().loadAsync(new URL(`../assets/karts/${m.file}.glb`, import.meta.url).href).then((g) => {
+  if (!kartModelCache.has(i)) kartModelCache.set(i, new GLTFLoader().loadAsync(`assets/karts/${m.file}.glb`).then((g) => {
     const root = g.scene;
     root.traverse((o) => {
       if (!o.isMesh) return;
@@ -75,9 +79,9 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPrefere
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x1c2a52);
-scene.fog = new THREE.Fog(0x1c2a52, 60, 210);
-const camera = new THREE.PerspectiveCamera(68, 1, 0.1, 400);
+scene.background = new THREE.Color(IS_NEON ? 0x0c0820 : 0x1c2a52);
+scene.fog = IS_NEON ? new THREE.Fog(0x0c0820, 90, 360) : new THREE.Fog(0x1c2a52, 60, 210);
+const camera = new THREE.PerspectiveCamera(68, 1, 0.1, IS_NEON ? 700 : 400);
 scene.add(new THREE.HemisphereLight(0xc8d8ff, 0x4a5470, 1.55));
 const moon = new THREE.DirectionalLight(0xdfe8ff, 1.1); moon.position.set(-40, 80, 30); scene.add(moon);
 function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
@@ -86,7 +90,9 @@ addEventListener('resize', resize); resize();
 // ------------------------------------------------------------------ the track
 // A loop through a snowy Christmas town. Sampled finely so every kart can find where it is.
 const CTRL = [[0, 0], [70, -6], [128, 14], [150, 62], [126, 112], [78, 122], [52, 92], [14, 104], [-34, 140], [-86, 118], [-104, 66], [-72, 26], [-38, 4]];
-const curve = new THREE.CatmullRomCurve3(CTRL.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal');
+const curve = IS_NEON
+  ? new THREE.CatmullRomCurve3(NEON.pts.map(([x, y, z]) => new THREE.Vector3(x, y, z).multiplyScalar(NEON.scale)), true, 'centripetal')
+  : new THREE.CatmullRomCurve3(CTRL.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal');
 const N = 1200;
 const TP = [], TT = [], TN = [], TS = [];   // point, tangent, left normal, distance from the start line
 {
@@ -116,7 +122,7 @@ function ribbon(offA, offB, y, mat) {
   const pos = [], uv = [], idx = [];
   for (let i = 0; i <= N; i++) {
     const k = i % N, p = TP[k], n = TN[k];
-    pos.push(p.x + n.x * offA, y, p.z + n.z * offA, p.x + n.x * offB, y, p.z + n.z * offB);
+    pos.push(p.x + n.x * offA, p.y + y, p.z + n.z * offA, p.x + n.x * offB, p.y + y, p.z + n.z * offB);
     const v = (i === N ? LEN : TS[k]) / 6; uv.push(0, v, 1, v);
     if (i < N) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
   }
@@ -127,7 +133,7 @@ function ribbon(offA, offB, y, mat) {
   const m = new THREE.Mesh(g, mat); scene.add(m); return m;
 }
 const snowMat = new THREE.MeshLambertMaterial({ color: 0xe9f0ff });
-{
+if (!IS_NEON) {
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(700, 700), snowMat); ground.rotation.x = -Math.PI / 2; ground.position.set(20, -0.02, 70); scene.add(ground);
   // asphalt with a faint dashed centre line drawn into a small texture
   const cv = document.createElement('canvas'); cv.width = 64; cv.height = 256; const g = cv.getContext('2d');
@@ -162,6 +168,49 @@ const snowMat = new THREE.MeshLambertMaterial({ color: 0xe9f0ff });
   const bow = new THREE.Mesh(new THREE.TorusKnotGeometry(0.6, 0.18, 40, 6), gold); bow.position.set(0, 7.4, 0); arch.add(bow);
   arch.position.copy(TP[0]); arch.rotation.y = Math.atan2(-TN[0].z, TN[0].x); scene.add(arch);
 }
+// Neon Orbit: glowing road of our own on top of the Meshy city, neon kerbs, a start gate
+if (IS_NEON) {
+  const cv = document.createElement('canvas'); cv.width = 64; cv.height = 256; const g = cv.getContext('2d');
+  g.fillStyle = '#1d1a2c'; g.fillRect(0, 0, 64, 256);
+  for (let i = 0; i < 300; i++) { g.fillStyle = `rgba(200,180,255,${Math.random() * 0.06})`; g.fillRect(Math.random() * 64, Math.random() * 256, 2, 2); }
+  g.fillStyle = '#e04dff'; g.fillRect(30, 0, 4, 110);
+  g.fillStyle = '#4de8ff'; g.fillRect(2, 0, 3, 256); g.fillRect(59, 0, 3, 256);
+  const tex = new THREE.CanvasTexture(cv); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+  ribbon(-HW, HW, 0.12, new THREE.MeshLambertMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.35 }));
+  const edgeA = new THREE.MeshBasicMaterial({ color: 0xe04dff }), edgeB = new THREE.MeshBasicMaterial({ color: 0x4de8ff });
+  ribbon(HW, HW + 0.5, 0.14, edgeA); ribbon(-HW - 0.5, -HW, 0.14, edgeB);
+  // the road's underside and sides, so the raised parts look like a bridge deck
+  const deck = new THREE.MeshLambertMaterial({ color: 0x15131f });
+  ribbon(-HW - 0.5, HW + 0.5, -0.5, deck);
+  for (const side of [1, -1]) {
+    const pos = [], idx = [];
+    for (let i = 0; i <= N; i++) { const k = i % N, p = TP[k], n = TN[k], o = side * (HW + 0.5); pos.push(p.x + n.x * o, p.y + 0.14, p.z + n.z * o, p.x + n.x * o, p.y - 0.5, p.z + n.z * o); if (i < N) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); } }
+    const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); gg.setIndex(idx); gg.computeVertexNormals();
+    const m = new THREE.Mesh(gg, new THREE.MeshBasicMaterial({ color: side > 0 ? 0x5a1a78 : 0x16566a, side: THREE.DoubleSide })); scene.add(m);
+  }
+  // pillars under the raised road
+  const pillar = new THREE.MeshLambertMaterial({ color: 0x2a2440 }), groundY = -0.165 * NEON.scale;
+  for (let i = 0; i < N; i += 14) {
+    const h = TP[i].y - 0.5 - groundY; if (h < 3) continue;
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.9, h, 8), pillar); c.position.set(TP[i].x, groundY + h / 2, TP[i].z); scene.add(c);
+  }
+  // start line and a glowing gate
+  const chk = document.createElement('canvas'); chk.width = 128; chk.height = 16; const cg = chk.getContext('2d');
+  for (let x = 0; x < 16; x++) for (let y = 0; y < 2; y++) { cg.fillStyle = (x + y) % 2 ? '#111' : '#fff'; cg.fillRect(x * 8, y * 8, 8, 8); }
+  const chkTex = new THREE.CanvasTexture(chk); chkTex.colorSpace = THREE.SRGBColorSpace;
+  const line = new THREE.Mesh(new THREE.PlaneGeometry(KART.road, 1.6), new THREE.MeshBasicMaterial({ map: chkTex }));
+  line.rotation.set(-Math.PI / 2, 0, Math.atan2(-TN[0].z, TN[0].x)); line.position.copy(TP[0]); line.position.y += 0.16; scene.add(line);
+  const gate = new THREE.Group(), glowA = new THREE.MeshBasicMaterial({ color: 0xe04dff }), glowB = new THREE.MeshBasicMaterial({ color: 0x4de8ff });
+  for (const s of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.7, 6.5, 0.7), s > 0 ? glowA : glowB); post.position.set(s * (HW + 1), 3.25, 0); gate.add(post); }
+  const top = new THREE.Mesh(new THREE.BoxGeometry(KART.road + 2.7, 0.9, 0.8), glowA); top.position.y = 6.6; gate.add(top);
+  gate.position.copy(TP[0]); gate.rotation.y = Math.atan2(-TN[0].z, TN[0].x); scene.add(gate);
+  // the Meshy city and track underneath (loads in the background)
+  new GLTFLoader().load(NEON.model, (gl) => {
+    const root = gl.scene;
+    root.traverse((o) => { if (!o.isMesh) return; const map = o.material.map || null; if (map) { map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; } o.material = new THREE.MeshLambertMaterial({ map, emissive: map ? 0xffffff : 0, emissiveMap: map, emissiveIntensity: 0.55, side: THREE.DoubleSide }); });
+    root.scale.setScalar(NEON.scale); scene.add(root); neonCity = root;
+  }, undefined, (e) => console.warn('neon track model', e));
+}
 // boost pads: glowing arrows on the road
 const PADS = [0.18, 0.47, 0.74].map((f) => ({ s: f * LEN, lat: [-2.5, 2.5, 0][Math.round(f * 10) % 3] }));
 {
@@ -173,12 +222,12 @@ const PADS = [0.18, 0.47, 0.74].map((f) => ({ s: f * LEN, lat: [-2.5, 2.5, 0][Ma
   for (const pad of PADS) {
     const i = idxAt(pad.s), m = new THREE.Mesh(new THREE.PlaneGeometry(3, 4.5), mat);
     m.rotation.set(-Math.PI / 2, 0, Math.atan2(-TT[i].x, -TT[i].z));   // arrows point along the road
-    m.position.copy(TP[i]).addScaledVector(TN[i], pad.lat).setY(0.04); scene.add(m);
+    m.position.copy(TP[i]).addScaledVector(TN[i], pad.lat); m.position.y += 0.05; scene.add(m);
     pad.i = i;
   }
 }
 // the town: houses with warm windows and lights, pines, lamps, a giant tree in the middle
-{
+if (!IS_NEON) {
   const wallCols = [0xc9a27e, 0x9fb7c9, 0xd8c7a6, 0xb07a6a, 0xa8b89a, 0xe0d6c8];
   const roof = new THREE.MeshLambertMaterial({ color: 0xf1f5ff }), win = new THREE.MeshBasicMaterial({ color: 0xffd27a });
   const bulbCols = [0xff4a4a, 0x4aff7a, 0x4ab4ff, 0xffd24a];
@@ -226,7 +275,7 @@ const PADS = [0.18, 0.47, 0.74].map((f) => ({ s: f * LEN, lat: [-2.5, 2.5, 0][Ma
 }
 // Phones draw a few big meshes much faster than a thousand small ones: merge the town's
 // scenery by material (it never moves).
-let drawCallsBefore = 0;
+let drawCallsBefore = 0, neonCity = null;
 {
   scene.updateMatrixWorld(true);
   const groups = new Map(), drop = [];
@@ -249,7 +298,7 @@ let drawCallsBefore = 0;
   }
 }
 // the family house by the start line
-new GLTFLoader().load('assets/house.glb', (g) => {
+if (!IS_NEON) new GLTFLoader().load('assets/house.glb', (g) => {
   const model = g.scene;
   model.traverse((o) => { if (!o.isMesh) return; const old = o.material; if (old.name === 'Doorway') { o.material = new THREE.MeshBasicMaterial({ color: 0x1a0e07 }); return; } o.material = new THREE.MeshLambertMaterial({ map: old.map, color: old.map ? 0xffffff : old.color, emissive: old.map ? 0xffffff : 0, emissiveMap: old.map || null, emissiveIntensity: 0.3 }); });
   model.scale.setScalar(9.5);
@@ -264,7 +313,7 @@ const flakes = (() => {
   for (let i = 0; i < M; i++) { pos[i * 3] = (Math.random() - 0.5) * 60; pos[i * 3 + 1] = Math.random() * 25; pos[i * 3 + 2] = (Math.random() - 0.5) * 60; }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   const p = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 0.13, transparent: true, opacity: 0.9, depthWrite: false }));
-  scene.add(p); return p;
+  p.visible = !IS_NEON; scene.add(p); return p;
 })();
 function updateSnow(dt) {
   const a = flakes.geometry.attributes.position;
@@ -403,7 +452,9 @@ function drive(k, steer, dt) {
   k.pos.addScaledVector(dir, k.speed * dt);
   // keep to the road: the snow banks push you back and slow you down
   k.idx = nearest(k.pos, k.idx);
-  const off = k.pos.clone().sub(TP[k.idx]), lat = off.dot(TN[k.idx]), lim = HW + 0.4;
+  const gy = TP[k.idx].y;
+  k.pos.y = k.pos.y === 0 && gy !== 0 ? gy : k.pos.y + (gy - k.pos.y) * Math.min(1, dt * 14);
+  const off = k.pos.clone().sub(TP[k.idx]).setY(0), lat = off.dot(TN[k.idx]), lim = HW + 0.4;
   k.offroad = Math.abs(lat) > HW;
   if (Math.abs(lat) > lim) {
     k.pos.addScaledVector(TN[k.idx], (Math.sign(lat) * lim - lat));
@@ -443,6 +494,9 @@ function pose(k, dt) {
   g.rotation.y = k.heading + (k.drift ? k.drift * 0.38 : 0);
   k.lean += ((k.drift ? -k.drift * 0.08 : -k.steer * 0.05) - k.lean) * Math.min(1, dt * 6);
   g.rotation.z = k.lean;
+  // nose up on the way up a ramp
+  const a = TP[(k.idx + 4) % N], b = TP[(k.idx - 4 + N) % N], run = Math.hypot(a.x - b.x, a.z - b.z) || 1;
+  g.rotation.order = 'YXZ'; g.rotation.x += (-Math.atan2(a.y - b.y, run) - g.rotation.x) * Math.min(1, dt * 8);
   for (const w of k.wheels) { w.t.rotation.x += k.speed * dt / 0.3; if (w.front) w.pivot.rotation.y = k.steer * 0.45; }
   k.wheel.rotation.z = -k.steer * 1.2;
   const fl = k.boost > 0; k.flames.forEach((f) => { f.visible = fl; f.scale.y = 0.7 + Math.random() * 0.6; });
@@ -548,6 +602,15 @@ function drawPicker() {
   $('pick').innerHTML = KART_MODELS.map((m, i) => `<button type="button" data-k="${i}" class="${i === myKart ? 'on' : ''}"><span style="background:${m.css}"></span>${esc(m.name)}</button>`).join('');
 }
 drawPicker();
+document.querySelectorAll('#tracks [data-t]').forEach((b) => {
+  b.classList.toggle('on', b.dataset.t === TRACK);
+  b.addEventListener('click', () => {
+    if (b.dataset.t === TRACK) return;
+    try { localStorage.setItem('holidayKartTrack', b.dataset.t); } catch (err) { /* private mode */ }
+    const u = new URL(location.href); u.searchParams.set('track', b.dataset.t); location.href = u.href;
+  });
+});
+$('how-track').textContent = IS_NEON ? '2 laps round the neon city, up the ramp under the big ring and down the S-bends.' : '3 laps through the Christmas town.';
 $('pick').addEventListener('click', (e) => {
   const b = e.target.closest('[data-k]'); if (!b || state !== 'ready') return;
   const i = +b.dataset.k; if (i === myKart) return;
@@ -567,7 +630,7 @@ function start() {
   if (state !== 'ready' && state !== 'over') return;
   grid();
   $('intro').classList.add('hidden'); $('result').classList.add('hidden'); $('hud').classList.remove('hidden'); $('controls').classList.remove('hidden');
-  state = 'count'; countT = 3.99;
+  state = 'count'; countT = 3.99; hud();
 }
 function finish() {
   state = 'over';
@@ -594,7 +657,7 @@ function updateCamera(dt) {
   const k = player, f = V().set(Math.sin(k.heading), 0, Math.cos(k.heading));
   const portrait = camera.aspect < 0.8;
   const back = portrait ? 7.5 : 6.2, up = portrait ? 3.6 : 2.9;
-  const want = k.pos.clone().addScaledVector(f, -back).setY(up), look = k.pos.clone().addScaledVector(f, 6).setY(1.1);
+  const want = k.pos.clone().addScaledVector(f, -back).setY(k.pos.y + up), look = k.pos.clone().addScaledVector(f, 6).setY(k.pos.y + 1.1);
   if (!camInit) { camPos.copy(want); camLook.copy(look); camInit = true; }
   camPos.lerp(want, Math.min(1, dt * 5)); camLook.lerp(look, Math.min(1, dt * 8));
   camera.position.copy(camPos); camera.lookAt(camLook);
@@ -638,8 +701,11 @@ requestAnimationFrame(frame);
 // test hooks
 globalThis.__kart = {
   get state() { return state; },
-  get karts() { return karts.map((k) => ({ id: k.id, name: k.name, bot: k.bot, lap: k.lap, dist: +k.dist.toFixed(1), speed: +k.speed.toFixed(1), place: k.place, finished: k.finished, drift: k.drift, boost: +k.boost.toFixed(2), x: +k.pos.x.toFixed(1), z: +k.pos.z.toFixed(1), driver: !!k.driver, model: k.model, body: !!k.body })); },
+  get karts() { return karts.map((k) => ({ id: k.id, name: k.name, bot: k.bot, lap: k.lap, dist: +k.dist.toFixed(1), speed: +k.speed.toFixed(1), place: k.place, finished: k.finished, drift: k.drift, boost: +k.boost.toFixed(2), x: +k.pos.x.toFixed(1), y: +k.pos.y.toFixed(1), z: +k.pos.z.toFixed(1), driver: !!k.driver, model: k.model, body: !!k.body })); },
   get length() { return LEN; },
+  get track() { return TRACK; },
+  get cityLoaded() { return !!neonCity; },
+  get laps() { return KART.laps; },
   get drawCalls() { let n = 0; scene.traverse((o) => { if (o.isMesh && o.visible) n++; }); return { before: drawCallsBefore, now: n }; },
   start, camera,
   warp(i, s) { const k = karts[i], j = idxAt(s); k.pos.copy(TP[j]); k.heading = Math.atan2(TT[j].x, TT[j].z); k.idx = j; k.dist = k.lap * LEN + TS[j]; },
