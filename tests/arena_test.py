@@ -25,8 +25,10 @@ with sync_playwright() as p:
         x0 = pg.evaluate("__arena.chars[0].x")
         pg.evaluate("__arena.hold(1, 0)"); time.sleep(1.0); pg.evaluate("__arena.hold(0, 0)")
         check(f'{tag}: you run with the stick', pg.evaluate("__arena.chars[0].x") > x0 + 1.2, pg.evaluate("__arena.chars[0]"))
-        pg.evaluate("__arena.throwNow()"); time.sleep(0.3)
-        check(f'{tag}: throwing makes a snowball', pg.evaluate("__arena.balls") >= 1)
+        pg.evaluate("__arena.throwNow()")
+        try: pg.wait_for_function("__arena.balls >= 1", timeout=5000); thrown = True
+        except Exception: thrown = False
+        check(f'{tag}: throwing makes a snowball', thrown)
         # three hits freeze
         foe = 2 if mode == 'teams' else 1
         for _ in range(3): pg.evaluate(f"__arena.hit({foe}, 0)")
