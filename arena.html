@@ -96,6 +96,11 @@
   <button id="throw" class="hidden" type="button" aria-label="Throw">&#9898;</button>
   <div id="hint" class="hidden">drag here to move &nbsp;·&nbsp; tap to throw &#8594;</div>
   <div id="flash"></div>
+  <script>
+    // no 3D on this device or browser: say so instead of waiting forever
+    (function () { var c = document.createElement('canvas'); var ok = false; try { ok = !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) {}
+      if (!ok) window.addEventListener('DOMContentLoaded', function () { document.getElementById('who').textContent = "This browser can't show 3D games. Try Safari or Chrome on a phone, tablet or computer."; }); })();
+  </script>
   <script type="module">import('./src/arena.js');</script>
 </body>
 </html>
