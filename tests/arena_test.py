@@ -37,8 +37,8 @@ with sync_playwright() as p:
         if mode == 'teams':
             pg.evaluate("__arena.hit(1, 2); __arena.hit(1, 2); __arena.hit(1, 2)")
             check('your teammate can be frozen', pg.evaluate("__arena.chars[1].frozen"))
-            pg.evaluate("__arena.hit(0, 1)")
-            check("teammates' snowballs don't hurt", pg.evaluate("__arena.chars[0].hp") == 0)
+            hp = pg.evaluate("(() => { const a = __arena.chars[0].hp; __arena.hit(0, 1); return [a, __arena.chars[0].hp]; })()")
+            check("teammates' snowballs don't hurt", hp[0] == hp[1], hp)
             bx, bz = pg.evaluate("[__arena.chars[1].x, __arena.chars[1].z]")
             pg.evaluate(f"__arena.teleport(0, {bx} + 0.9, {bz})")
             try: pg.wait_for_function("!__arena.chars[1].frozen", timeout=15000); thawed = True
