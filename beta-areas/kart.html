@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <base href="../" />
+  <meta name="robots" content="noindex" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1c2a52" />
+  <title>Holiday Kart · Holiday Rush</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #1c2a52; }
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #fff; user-select: none; -webkit-user-select: none; touch-action: none; -webkit-touch-callout: none; }
+    #kart { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    .hidden { display: none !important; }
+    .btn { pointer-events: auto; border: 0; border-radius: 999px; padding: 14px 30px; font: 900 20px system-ui, sans-serif; color: #2a0c0c; background: linear-gradient(180deg, #ff8a7a, #e8322c); box-shadow: 0 4px 0 #8a1410; cursor: pointer; }
+    .btn:disabled { opacity: .6; }
+    .btn.ghost { background: #ffffff26; color: #fff; box-shadow: none; font-size: 16px; padding: 10px 20px; }
+    #intro { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; background: linear-gradient(180deg, #1b1640e8, #1b1640b0); z-index: 5; }
+    #intro h1 { font-size: 44px; font-weight: 900; line-height: 1; text-shadow: 0 4px 0 #e8322c; letter-spacing: 1px; }
+    #intro p { max-width: 440px; font-size: 17px; line-height: 1.4; }
+    #intro .how { font-size: 15px; opacity: .85; }
+    #hud { position: fixed; top: max(10px, env(safe-area-inset-top)); left: 10px; right: 10px; display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; z-index: 2; }
+    .pill { background: rgba(10, 20, 40, .6); border-radius: 999px; padding: 6px 14px; font-weight: 900; font-size: 20px; text-shadow: 0 2px 0 rgba(0,0,0,.35); }
+    #hud .left { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+    #hud .row { display: flex; gap: 6px; align-items: center; }
+    #place { font-size: 34px; color: #ffd23f; }
+    #board { background: rgba(10, 20, 40, .45); border-radius: 12px; padding: 5px 9px; font-size: 13px; }
+    #board div.me { color: #ffd23f; font-weight: 800; }
+    #mini { width: 132px; height: 112px; background: rgba(10, 20, 40, .45); border-radius: 12px; }
+    #hud .right { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+    #back, #tilt { pointer-events: auto; }
+    #controls { position: fixed; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom)); display: flex; justify-content: space-between; padding: 0 18px; pointer-events: none; z-index: 2; }
+    .steer { width: 92px; height: 92px; border-radius: 50%; background: #ffffff2e; border: 3px solid #ffffff66; display: flex; align-items: center; justify-content: center; font-size: 40px; font-weight: 900; }
+    .steer.on { background: #ffffff77; }
+    #controls .mid { align-self: flex-end; font-size: 13px; opacity: .8; text-align: center; max-width: 40vw; }
+    #count { position: fixed; left: 50%; top: 36%; transform: translate(-50%, -50%); font-size: 110px; font-weight: 900; text-shadow: 0 6px 0 rgba(0,0,0,.35); z-index: 4; pointer-events: none; }
+    .lights { position: fixed; left: 50%; top: 12%; transform: translateX(-50%); display: flex; gap: 10px; z-index: 4; pointer-events: none; }
+    .lights i { width: 34px; height: 34px; border-radius: 50%; background: #333; border: 3px solid #111; }
+    .lights.l1 i:nth-child(1), .lights.l2 i:nth-child(-n+2) { background: #ff3b3b; box-shadow: 0 0 18px #ff3b3b; }
+    .lights.l3 i { background: #3bff6a; box-shadow: 0 0 18px #3bff6a; }
+    .lights.l0 { display: none; }
+    .pop { position: fixed; left: 50%; top: 28%; transform: translateX(-50%); font-weight: 900; font-size: 32px; color: #5ff2ff; text-shadow: 0 3px 0 rgba(0,0,0,.4); pointer-events: none; z-index: 4; animation: pop .9s ease-out forwards; white-space: nowrap; }
+    @keyframes pop { from { opacity: 1; transform: translate(-50%, 0) scale(1.2); } to { opacity: 0; transform: translate(-50%, -40px) scale(1); } }
+    #result { position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(92vw, 420px); background: #1b1640ea; border-radius: 22px; padding: 18px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; z-index: 5; }
+    #result h2 { font-size: 30px; font-weight: 900; }
+    #res-board { width: 100%; font-size: 17px; }
+    #res-board div { display: flex; justify-content: space-between; padding: 4px 6px; }
+    #res-board div.me { color: #ffd23f; font-weight: 800; }
+  </style>
+  <script>
+      (function () {
+        var v = new URL('../vendor/three/', location.href).href;
+        var s = document.createElement('script'); s.type = 'importmap';
+        s.textContent = JSON.stringify({ imports: { 'three': v + 'three.module.js', 'three/addons/': v + 'addons/' } });
+        document.currentScript.after(s);
+      })();
+    </script>
+</head>
+<body>
+  <canvas id="kart"></canvas>
+  <div id="intro">
+    <h1>HOLIDAY<br />KART</h1>
+    <p id="who">Getting the karts ready…</p>
+    <p class="how">3 laps through the Christmas town. Hold the left or right side of the screen to steer (or arrow keys, or tilt your phone). Keep turning hard to drift and let go for a speed boost. Drive over the glowing arrows to go even faster!</p>
+    <button class="btn" id="go" disabled>Loading…</button>
+    <button class="btn ghost" type="button" onclick="location.href = new window.URL('./', location.href).href">&#8592; Back to Holiday Rush</button>
+  </div>
+  <div id="hud" class="hidden">
+    <div class="left">
+      <div class="row"><button class="btn ghost" id="back" type="button">&#8592;</button><div class="pill" id="place">1st</div></div>
+      <div class="pill" id="lap">Lap 1/3</div>
+      <div class="pill" id="time">0:00.0</div>
+    </div>
+    <div class="right">
+      <canvas id="mini" width="264" height="224"></canvas>
+      <div id="board"></div>
+      <button class="btn ghost" id="tilt" type="button">&#128241; Tilt: OFF</button>
+    </div>
+  </div>
+  <div id="controls" class="hidden">
+    <div class="steer" id="steer-l">&#8249;</div>
+    <div class="mid">hold a side to steer</div>
+    <div class="steer" id="steer-r">&#8250;</div>
+  </div>
+  <div class="lights l0" id="lights"><i></i><i></i><i></i></div>
+  <div id="count" class="hidden"></div>
+  <div id="result" class="hidden">
+    <h2 id="res-title"></h2>
+    <div id="res-board"></div>
+    <button class="btn" id="again" type="button">Race again</button>
+    <button class="btn ghost" id="home" type="button">&#8592; Back to Holiday Rush</button>
+  </div>
+  <script>
+    (function () { var c = document.createElement('canvas'); var ok = false; try { ok = !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) {}
+      if (!ok) window.addEventListener('DOMContentLoaded', function () { document.getElementById('who').textContent = "This browser can't show 3D games. Try Safari or Chrome on a phone, tablet or computer."; }); })();
+  </script>
+  <script type="module">import(new URL('src/kart.js', location.href).href);</script>
+</body>
+</html>

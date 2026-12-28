@@ -57,13 +57,13 @@
     @keyframes fl { from { opacity: .55; } to { opacity: 0; } }
   </style>
   <script>
-    (function () {
-      var v = new URL('../vendor/three/', location.href).href;
-      var s = document.createElement('script'); s.type = 'importmap';
-      s.textContent = JSON.stringify({ imports: { 'three': v + 'three.module.js', 'three/addons/': v + 'addons/' } });
-      document.currentScript.after(s);
-    })();
-  </script>
+      (function () {
+        var v = new URL('../vendor/three/', location.href).href;
+        var s = document.createElement('script'); s.type = 'importmap';
+        s.textContent = JSON.stringify({ imports: { 'three': v + 'three.module.js', 'three/addons/': v + 'addons/' } });
+        document.currentScript.after(s);
+      })();
+    </script>
 </head>
 <body>
   <canvas id="arena"></canvas>
