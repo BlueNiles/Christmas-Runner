@@ -53,6 +53,10 @@
     .pod.p1 .step { height: 22vh; background: #ffd23f40; } .pod.p2 .step { height: 15vh; } .pod.p3 .step { height: 10vh; }
     .pod.p2 img, .pod.p3 img { width: 12vh; height: 12vh; border-color: #ffffff80; }
     .hidden { display: none !important; }
+    button.ice { background: linear-gradient(180deg, #7cc8ff, #3a8fd8); color: #fff; }
+    button.stop { background: #d84a3a; color: #fff; }
+    #yard { width: 100%; max-height: 62vh; aspect-ratio: 11 / 8; display: block; margin: 1.5vh 0; border-radius: 2vh; background: #eef4ff; }
+    .ascore { font-size: 4.4vh; font-weight: 900; }
     .status { position: fixed; bottom: 1.4vh; right: 2vw; font-size: 1.8vh; opacity: .6; }
   </style>
 </head>
@@ -73,6 +77,8 @@
         <div class="btns">
           <button id="start-timed">&#127968; Start race home</button>
           <button class="alt" id="start-last">&#127942; Start last one standing</button>
+          <button class="ice" id="start-arena">&#10052;&#65039; Snowball Arena: teams</button>
+          <button class="ice" id="start-arena-ffa">&#10052;&#65039; Snowball Arena: everyone</button>
           <button class="ghost" id="items-tog">&#127873; Throwing items: ON</button>
         </div>
         <h2 style="margin-top:3vh;font-size:3.4vh" id="board-h">Tonight's best</h2>
@@ -86,6 +92,13 @@
         <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 id="race-mode">Race home</h2><div class="clock" id="race-clock">5:00</div></div>
         <div class="rows" id="race-rows" style="margin-top:2vh"></div>
         <div id="feed"></div>
+        <div class="btns" style="margin-top:2vh"><button class="ghost stop" id="stop-race">&#9209;&#65039; Stop this race</button></div>
+      </div>
+      <div id="v-arena" class="hidden">
+        <div style="display:flex;justify-content:space-between;align-items:baseline"><h2>&#10052;&#65039; Snowball Arena</h2><div class="clock" id="arena-clock">3:00</div></div>
+        <div class="ascore" id="arena-score"></div>
+        <canvas id="yard" width="1100" height="800"></canvas>
+        <div class="btns"><button class="ghost stop" id="stop-arena">&#9209;&#65039; Stop this round</button></div>
       </div>
       <div id="v-done" class="hidden">
         <h2 id="done-title">Race over!</h2>
@@ -94,6 +107,7 @@
         <div class="btns" style="margin-top:2vh">
           <button id="again-timed">&#9201; Next: timed race</button>
           <button class="alt" id="again-last">&#127942; Next: last one standing</button>
+          <button class="ice" id="again-arena">&#10052;&#65039; Next: Snowball Arena</button>
           <button class="ghost" id="to-lobby">Back to the lobby</button>
         </div>
       </div>

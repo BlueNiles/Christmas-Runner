@@ -102,7 +102,9 @@ class H(BaseHTTPRequestHandler):
         with LOCK: set_at(path, v); notify(path, v, 'put')
         self.reply(v)
     def do_PATCH(self):
-        path = self.dbpath(); v = resolve(self.body()) or {}
+        raw = self.body() or {}
+        # like Firebase: a null in an update deletes that child
+        path = self.dbpath(); v = {k: (None if x is None else resolve(x)) for k, x in raw.items()}
         with LOCK:
             for k, x in v.items(): set_at(path.rstrip('/') + '/' + k, x)
             notify(path, v, 'patch')

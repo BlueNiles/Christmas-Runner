@@ -47,6 +47,9 @@
     #res-board { width: 100%; font-size: 16px; }
     #res-board div { display: flex; justify-content: space-between; padding: 3px 6px; }
     #res-board div.me { color: #ffd23f; font-weight: 800; }
+    #count { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); font-size: 120px; font-weight: 900; text-shadow: 0 6px 0 rgba(0,0,0,.35); z-index: 4; pointer-events: none; }
+    #net { position: fixed; left: 0; right: 0; top: calc(max(10px, env(safe-area-inset-top)) + 52px); text-align: center; font-size: 14px; font-weight: 700; color: #ffd23f; pointer-events: none; z-index: 2; }
+    #stop { background: #d84a3a; }
     #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 4; }
     #flash.go { animation: fl .35s ease-out; }
     @keyframes fl { from { opacity: .55; } to { opacity: 0; } }
@@ -74,10 +77,12 @@
     <button class="btn ghost" id="back-intro" type="button" onclick="location.href = new window.URL('./', location.href).href">&#8592; Back to Holiday Rush</button>
   </div>
   <div id="hud" class="hidden">
-    <div class="left"><button class="btn ghost" id="back" type="button">&#8592;</button><div class="pill" id="score">0</div><div class="pill" id="ouch">&#10084;&#65039; 3</div></div>
+    <div class="left"><button class="btn ghost" id="back" type="button">&#8592;</button><button class="btn ghost hidden" id="stop" type="button">&#9209;&#65039;</button><div class="pill" id="score">0</div><div class="pill" id="ouch">&#10084;&#65039; 3</div></div>
     <div class="pill" id="timer">3:00</div>
     <div id="board"></div>
   </div>
+  <div id="count" class="hidden"></div>
+  <div id="net"></div>
   <div id="giant" class="hidden">&#9898; Giant snowball ready!</div>
   <div id="result" class="hidden">
     <h2 id="res-title"></h2>

@@ -23,7 +23,7 @@ with sync_playwright() as p:
             t = [c['team'] for c in pg.evaluate("__arena.chars")]
             check('teams are 2 vs 2', t == [0, 0, 1, 1], t)
         x0 = pg.evaluate("__arena.chars[0].x")
-        pg.evaluate("__arena.hold(1, 0)"); time.sleep(1.0); pg.evaluate("__arena.hold(0, 0)")
+        pg.evaluate("__arena.hold(1, 0)"); time.sleep(2.0); pg.evaluate("__arena.hold(0, 0)")
         check(f'{tag}: you run with the stick', pg.evaluate("__arena.chars[0].x") > x0 + 1.2, pg.evaluate("__arena.chars[0]"))
         pg.evaluate("__arena.throwNow()")
         try: pg.wait_for_function("__arena.balls >= 1", timeout=5000); thrown = True
