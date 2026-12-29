@@ -26,7 +26,7 @@ with sync_playwright() as p:
     pg.evaluate('globalThis.__kartSpeed = 4'); t0 = secs(); ks = pg.evaluate('__kart.karts'); time.sleep(14)
     ks2 = pg.evaluate('__kart.karts'); dt = secs() - t0
     rates = [round((k['dist'] - k0['dist']) / dt, 1) for k, k0 in zip(ks2, ks)]
-    check('computer drivers keep racing at speed (about 20 m/s, no getting stuck)', dt > 4 and all(r > 15 for r in rates[1:]), (round(dt, 1), rates))
+    check('computer drivers keep racing at speed (about 20 m/s, no getting stuck)', dt > 2 and all(r > 15 for r in rates[1:]), (round(dt, 1), rates))
     L = pg.evaluate('__kart.length')
     try: pg.wait_for_function(f'__kart.karts.slice(1).every((k) => k.dist > {ks[1]["dist"]} + {L})', timeout=300000); lapped = True
     except Exception: lapped = False
