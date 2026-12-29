@@ -264,12 +264,81 @@ if (IS_NEON) {
   for (const s of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.7, 6.5, 0.7), s > 0 ? glowA : glowB); post.position.set(s * (HW + 1), 3.25, 0); gate.add(post); }
   const top = new THREE.Mesh(new THREE.BoxGeometry(KART.road + 2.7, 0.9, 0.8), glowA); top.position.y = 6.6; gate.add(top);
   gate.position.copy(TP[0]); gate.rotation.y = Math.atan2(-TN[0].z, TN[0].x); scene.add(gate);
-  // the Meshy city and track underneath (loads in the background)
-  new GLTFLoader().load(NEON.model, (gl) => {
-    const root = gl.scene;
-    root.traverse((o) => { if (!o.isMesh) return; const map = o.material.map || null; if (map) { map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; } o.material = new THREE.MeshLambertMaterial({ map, emissive: map ? 0xffffff : 0, emissiveMap: map, emissiveIntensity: 0.45, side: THREE.DoubleSide }); });
-    root.scale.setScalar(NEON.scale); scene.add(root); neonCity = root;
-  }, undefined, (e) => console.warn('neon track model', e));
+  const NS = NEON.scale, GY = NEON.groundY * NS;
+  const neonMat = (map, glow = 0.3) => {
+    if (map) { map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; }
+    return new THREE.MeshLambertMaterial({ map, emissive: map ? 0xffffff : 0, emissiveMap: map, emissiveIntensity: glow });
+  };
+  // clean dark ground with a faint glowing grid, under everything
+  {
+    const gc = document.createElement('canvas'); gc.width = gc.height = 128; const gx = gc.getContext('2d');
+    gx.fillStyle = '#0d0b16'; gx.fillRect(0, 0, 128, 128);
+    gx.strokeStyle = '#3a2a66'; gx.lineWidth = 2; gx.strokeRect(1, 1, 126, 126);
+    const gt = new THREE.CanvasTexture(gc); gt.wrapS = gt.wrapT = THREE.RepeatWrapping; gt.repeat.set(90, 90); gt.colorSpace = THREE.SRGBColorSpace; gt.anisotropy = 8;
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshBasicMaterial({ map: gt }));
+    ground.rotation.x = -Math.PI / 2; ground.position.y = GY; scene.add(ground);
+  }
+  // real water in the lake: deep blue with moving pink and cyan shimmer
+  const waterMat = new THREE.ShaderMaterial({
+    uniforms: { t: { value: 0 }, fogColor: { value: scene.fog.color }, fogNear: { value: scene.fog.near }, fogFar: { value: scene.fog.far } },
+    vertexShader: 'varying vec3 wp; varying float vd; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); wp = w.xyz; vec4 mv = viewMatrix * w; vd = -mv.z; gl_Position = projectionMatrix * mv; }',
+    fragmentShader: `uniform float t; uniform vec3 fogColor; uniform float fogNear, fogFar; varying vec3 wp; varying float vd;
+      void main(){
+        vec2 p = wp.xz * 0.35;
+        float w = sin(p.x * 3.1 + t * 0.9) * 0.5 + sin(p.y * 2.3 - t * 0.7) * 0.5 + sin((p.x + p.y) * 5.7 + t * 1.6) * 0.35;
+        float band = smoothstep(1.0, 1.25, w);
+        vec3 c = vec3(0.02, 0.04, 0.12) + vec3(0.03, 0.06, 0.14) * (w * 0.5 + 0.5);
+        c += mix(vec3(0.9, 0.3, 1.0), vec3(0.3, 0.95, 1.0), step(0.0, sin(p.x * 0.15 + p.y * 0.1))) * band * 0.45;
+        gl_FragColor = vec4(mix(c, fogColor, smoothstep(fogNear, fogFar, vd)), 1.0);
+      }`,
+  });
+  const gl = new GLTFLoader();
+  gl.load(NEON.lake, (g) => { g.scene.traverse((o) => { if (o.isMesh) o.material = waterMat; }); g.scene.scale.setScalar(NS); g.scene.position.y = 0.3; scene.add(g.scene); neonWater = waterMat; }, undefined, (e) => console.warn('lake', e));
+  // the Meshy ground and roads (its blobby buildings were cut away)
+  gl.load(NEON.model, (g) => {
+    g.scene.traverse((o) => { if (o.isMesh) { o.material = neonMat(o.material.map, 0.42); o.material.side = THREE.DoubleSide; } });
+    g.scene.scale.setScalar(NS); scene.add(g.scene); neonCity = g.scene;
+  }, undefined, (e) => console.warn('neon ground', e));
+  // the big ring, rebuilt as a clean glowing structure, with a corkscrew round the spiral tower
+  {
+    const R = NEON.ring, cx = R.x * NS, cz = R.z * NS, ry = R.y * NS, rr = R.r * NS;
+    const glowP = new THREE.MeshBasicMaterial({ color: 0xe04dff }), glowC = new THREE.MeshBasicMaterial({ color: 0x4de8ff }), dark = new THREE.MeshLambertMaterial({ color: 0x241f3a });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, 2.2, 10, 96), dark); ring.rotation.x = Math.PI / 2; ring.position.set(cx, ry, cz); scene.add(ring);
+    for (const [o, m] of [[2.3, glowP], [-2.3, glowC]]) { const e = new THREE.Mesh(new THREE.TorusGeometry(rr + o, 0.35, 6, 96), m); e.rotation.x = Math.PI / 2; e.position.set(cx, ry + 1.6, cz); scene.add(e); }
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2, x = cx + Math.cos(a) * rr, z = cz + Math.sin(a) * rr;
+      const j = nearest(new THREE.Vector3(x, 0, z)); if (Math.hypot(x - TP[j].x, z - TP[j].z) < HW + 4) continue;   // keep the road clear
+      const h = ry - GY, col = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.6, h, 10), dark); col.position.set(x, GY + h / 2, z); scene.add(col);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.3, h, 0.3), i % 2 ? glowP : glowC); strip.position.set(x + Math.cos(a) * 1.5, GY + h / 2, z + Math.sin(a) * 1.5); scene.add(strip);
+    }
+    const helix = new THREE.Curve(); helix.getPoint = (u, v = new THREE.Vector3()) => v.set(cx + Math.cos(u * Math.PI * 7) * 26, GY + 2 + u * (ry - GY - 2), cz + Math.sin(u * Math.PI * 7) * 26);
+    scene.add(new THREE.Mesh(new THREE.TubeGeometry(helix, 400, 1.4, 8, false), dark));
+    const helix2 = new THREE.Curve(); helix2.getPoint = (u, v = new THREE.Vector3()) => v.set(cx + Math.cos(u * Math.PI * 7) * 27.6, GY + 3 + u * (ry - GY - 2), cz + Math.sin(u * Math.PI * 7) * 27.6);
+    scene.add(new THREE.Mesh(new THREE.TubeGeometry(helix2, 400, 0.3, 5, false), glowP));
+  }
+  // Meshy community buildings, each drawn once per model with instancing
+  {
+    const by = {}; NEON.buildings.forEach((b) => { (by[b[0]] ||= []).push(b); });
+    for (const [name, list] of Object.entries(by)) {
+      gl.load(`assets/city/${name}.glb`, (g) => {
+        g.scene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(g.scene), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+        const base = new THREE.Matrix4().makeTranslation(-c.x, -box.min.y, -c.z);
+        g.scene.traverse((o) => {
+          if (!o.isMesh) return;
+          const inst = new THREE.InstancedMesh(o.geometry, neonMat(o.material.map, 0.32), list.length);
+          const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+          list.forEach(([, x, y, z, turn, h], i) => {
+            const s = h / size.y; q.setFromAxisAngle(up, turn); sc.setScalar(s);
+            m.compose(new THREE.Vector3(x, y, z), q, sc).multiply(base).multiply(o.matrixWorld);
+            inst.setMatrixAt(i, m);
+          });
+          inst.instanceMatrix.needsUpdate = true; inst.computeBoundingSphere(); scene.add(inst);
+        });
+        neonBuildings++;
+      }, undefined, (e) => console.warn('building', name, e));
+    }
+  }
 }
 // boost pads: glowing arrows on the road
 const PADS = [0.18, 0.47, 0.74].map((f) => ({ s: f * LEN, lat: [-2.5, 2.5, 0][Math.round(f * 10) % 3] }));
@@ -335,7 +404,7 @@ if (!IS_NEON) {
 }
 // Phones draw a few big meshes much faster than a thousand small ones: merge the town's
 // scenery by material (it never moves).
-let drawCallsBefore = 0, neonCity = null;
+let drawCallsBefore = 0, neonCity = null, neonWater = null, neonBuildings = 0;
 {
   scene.updateMatrixWorld(true);
   const groups = new Map(), drop = [];
@@ -754,6 +823,7 @@ function frame(now) {
   }
   for (const k of karts) pose(k, dt);
   if (player) updateCamera(dt);
+  if (neonWater) neonWater.uniforms.t.value += dt;
   renderer.render(scene, camera);
 }
 requestAnimationFrame(frame);
@@ -764,9 +834,10 @@ globalThis.__kart = {
   get karts() { return karts.map((k) => ({ id: k.id, name: k.name, bot: k.bot, lap: k.lap, dist: +k.dist.toFixed(1), speed: +k.speed.toFixed(1), place: k.place, finished: k.finished, drift: k.drift, boost: +k.boost.toFixed(2), x: +k.pos.x.toFixed(1), y: +k.pos.y.toFixed(1), z: +k.pos.z.toFixed(1), driver: !!k.driver, model: k.model, body: !!k.body })); },
   get length() { return LEN; },
   get track() { return TRACK; },
-  get cityLoaded() { return !!neonCity; },
+  get cityLoaded() { return !!neonCity && neonBuildings === new Set(NEON.buildings.map((b) => b[0])).size; },
   get laps() { return KART.laps; },
   get drawCalls() { let n = 0; scene.traverse((o) => { if (o.isMesh && o.visible) n++; }); return { before: drawCallsBefore, now: n }; },
+  get info() { const i = renderer.info.render; return { calls: i.calls, triangles: i.triangles, textures: renderer.info.memory.textures }; },
   start, camera,
   warp(i, s) { const k = karts[i], j = idxAt(s); k.pos.copy(TP[j]); k.heading = Math.atan2(TT[j].x, TT[j].z); k.idx = j; k.dist = k.lap * LEN + TS[j]; },
   setLap(i, n) { karts[i].lap = n; karts[i].passedHalf = true; },
